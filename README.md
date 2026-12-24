@@ -19,7 +19,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/macOS-14%2B-111111?logo=apple&logoColor=white" alt="macOS 14 or later">
   <img src="https://img.shields.io/badge/Apple%20silicon-only-555555" alt="Apple silicon only">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Elastic%202.0-blue" alt="Elastic License 2.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
 </p>
 
 <p align="center">
@@ -32,7 +32,7 @@ flare0 is a Mac app for making web apps by talking. You describe what you want, 
 - **Nothing else to install.** Everything flare0 needs is inside the app, apart from Claude Code, which the app fetches from Anthropic the first time it opens.
 - **Carry on from your phone.** Flip one switch, scan a code, and keep building from anywhere while the work runs on your Mac.
 
-> flare0 is an independent project with its source in the open. It is not affiliated with or endorsed by Cloudflare, Anthropic or GitHub.
+> flare0 is an independent open source project. It is not affiliated with or endorsed by Cloudflare, Anthropic or GitHub.
 
 ## Install
 
@@ -164,4 +164,4 @@ The Mac app ships with [Node.js](https://nodejs.org), [git](https://git-scm.com)
 
 ## License
 
-[Elastic License 2.0](LICENSE). You may use flare0, change it and share it, for yourself or at work. You may not offer it to other people as a hosted or managed service.
+[MIT](LICENSE)
