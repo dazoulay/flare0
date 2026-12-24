@@ -1,5 +1,11 @@
 import AppKit
 
+// Run as `flare0 keychain …`, this is the server asking for one of the app's secrets, not the app
+// being opened: answer and leave.
+if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "keychain" {
+  exit(Keychain.run(Array(CommandLine.arguments.dropFirst(2))))
+}
+
 // What the shell prints is read a line at a time, whether by a person or by a file.
 setvbuf(stdout, nil, _IOLBF, 0)
 

@@ -69,8 +69,12 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$resources/server" "$resources/node/bin" "$tools/bin" "$tools/licenses"
 cp "$built/flare0" "$app/Contents/MacOS/flare0"
 
-version=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$root/package.json")
-sed "s/VERSION/$version/g" "$here/Info.plist" > "$app/Contents/Info.plist"
+# A release names where updates come from (FLARE0_FEED) and the public half of the key they are
+# signed with. A copy built by hand names neither, and so never updates itself.
+version=${FLARE0_VERSION:-$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$root/package.json")}
+feed=${FLARE0_FEED:-}
+key=$([ -n "$feed" ] && cat "$here/update-key.txt" || true)
+sed -e "s/VERSION/$version/g" -e "s|FEED|$feed|" -e "s|PUBLICKEY|$key|" "$here/Info.plist" > "$app/Contents/Info.plist"
 
 # The updater, which the shell is linked against.
 sparkle="$here/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"

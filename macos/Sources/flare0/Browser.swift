@@ -69,9 +69,10 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDeleg
     webView.loadHTMLString(page, baseURL: nil)
   }
 
+  // flare0 itself, and the "look around" copy it can start beside itself, both on this Mac.
   private func isOurs(_ url: URL) -> Bool {
-    guard let home else { return url.scheme == "about" }
-    return url.scheme == "about" || (url.host == home.host && url.port == home.port)
+    if url.scheme == "about" { return true }
+    return home != nil && url.scheme == "http" && ["127.0.0.1", "localhost"].contains(url.host ?? "")
   }
 
   // MARK: Navigation

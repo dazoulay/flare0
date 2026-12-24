@@ -5,11 +5,13 @@ import { join } from 'node:path';
 import { createFakes } from '../src/demo.js';
 import { createRuntime } from '../src/runtime.js';
 
-export async function makeEnv(t, { connect = true } = {}) {
+// With `app`, it is flare0 as the Mac app runs it, with the welcome and phone access; with
+// `fresh` as well, on a Mac where nothing is installed or signed in yet.
+export async function makeEnv(t, { connect = true, app = false, fresh = false } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'flare0-test-'));
-  const fakes = createFakes(dataDir);
+  const fakes = createFakes(dataDir, { fresh });
   const logged = [];
-  const runtime = createRuntime({ dataDir, dbPath: ':memory:', fetch: fakes.fetch, exec: fakes.exec, launch: fakes.launch, transcriptsRoot: join(dataDir, 'claude-projects'), log: (err) => logged.push(err) });
+  const runtime = createRuntime({ dataDir, dbPath: ':memory:', fetch: fakes.fetch, exec: fakes.exec, launch: fakes.launch, transcriptsRoot: join(dataDir, 'claude-projects'), log: (err) => logged.push(err), app, home: dataDir, phoneConfirm: async () => !fakes.state.fail.confirm });
   // Projects default to dev mode; most tests exercise deploying, so they opt out unless they say otherwise.
   const create = runtime.service.create.bind(runtime.service);
   runtime.service.create = (input = {}) => create({ dev: false, ...input });
@@ -19,6 +21,8 @@ export async function makeEnv(t, { connect = true } = {}) {
   }
   t.after(async () => {
     await runtime.service.idle();
+    runtime.welcome?.stopAll();
+    runtime.phone?.shutdown();
     runtime.previews.stopAll();
     runtime.store.close();
     rmSync(dataDir, { recursive: true, force: true });

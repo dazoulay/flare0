@@ -17,6 +17,11 @@
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSHumanReadableCopyright</key><string>MIT License. Not affiliated with Cloudflare, Anthropic or GitHub.</string>
+  <key>SUFeedURL</key><string>FEED</string>
+  <key>SUPublicEDKey</key><string>PUBLICKEY</string>
+  <key>SUEnableAutomaticChecks</key><true/>
+  <key>SUAutomaticallyUpdate</key><true/>
+  <key>SUScheduledCheckInterval</key><integer>86400</integer>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsLocalNetworking</key><true/>

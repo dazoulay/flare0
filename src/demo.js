@@ -214,7 +214,8 @@ export function createFakes(root, { delayMs = 0, fresh = false } = {}) {
   function launch(cmd, args, options = {}) {
     let finish;
     const exited = new Promise((resolve) => (finish = resolve));
-    const entry = { cmd, args, cwd: options.cwd, stopped: false };
+    // `end` is the command ending by itself, as a dropped tunnel does.
+    const entry = { cmd, args, cwd: options.cwd, stopped: false, end: () => finish() };
     state.launches.push(entry);
     const stop = () => ((entry.stopped = true), finish());
     // A sign-in: says where to go in the browser, then, a moment later, has been agreed to there.

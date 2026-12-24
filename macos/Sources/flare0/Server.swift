@@ -53,7 +53,7 @@ final class Server {
     let process = Process()
     process.executableURL = node
     process.arguments = ["--disable-warning=ExperimentalWarning", script.path]
-    process.environment = environment(nodeBin: node.deletingLastPathComponent(), port: port)
+    process.environment = environment(resources: resources, port: port)
     process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
 
     let input = Pipe()
@@ -117,13 +117,20 @@ final class Server {
     set(.stopped(detail.isEmpty ? "flare0 stopped unexpectedly (code \(finished.terminationStatus))." : detail))
   }
 
-  // An app opened from Finder is given almost no PATH. Until every tool ships inside the app, the
-  // server finds git, Claude Code, the GitHub CLI and cloudflared in the usual places they install to.
-  private func environment(nodeBin: URL, port: UInt16) -> [String: String] {
+  // An app opened from Finder is given almost no PATH. The tools that ship inside the app come
+  // first, so the server never depends on what happens to be installed: git, the GitHub CLI and
+  // cloudflared from tools/bin, Wrangler by name. Claude Code is the one thing fetched, and
+  // ~/.local/bin is where Anthropic's installer puts it. Nothing else of the Mac's is needed, but
+  // the system's own folders stay for the ordinary commands tools call on.
+  private func environment(resources: URL, port: UInt16) -> [String: String] {
     var env = ProcessInfo.processInfo.environment
     let home = FileManager.default.homeDirectoryForCurrentUser.path
-    let places = [nodeBin.path, "\(home)/.local/bin", "\(home)/.claude/local", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+    let tools = resources.appendingPathComponent("tools")
+    let places = [tools.appendingPathComponent("bin").path, resources.appendingPathComponent("node/bin").path, "\(home)/.local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
     env["PATH"] = places.joined(separator: ":")
+    env["FLARE0_WRANGLER"] = tools.appendingPathComponent("wrangler/node_modules/wrangler/bin/wrangler.js").path
+    // Secrets are kept by this program itself, asked for as `flare0 keychain …`.
+    env["FLARE0_KEYCHAIN"] = Bundle.main.executablePath
     env["HOST"] = "127.0.0.1"
     env["PORT"] = String(port)
     env["FLARE0_SHELL"] = "1"
