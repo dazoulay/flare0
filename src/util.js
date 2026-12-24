@@ -90,13 +90,16 @@ export function exec(cmd, args, { cwd, env = {}, input, timeoutMs, onStdout, sig
 }
 
 // Starts a long-running command in its own process group, so stop() also ends whatever it spawned.
-export function launch(cmd, args, { cwd, env = {}, onOutput = () => {} } = {}) {
+// With `input`, the program can also be typed to, through the `write` that comes back.
+export function launch(cmd, args, { cwd, env = {}, onOutput = () => {}, input = false } = {}) {
   const merged = { ...process.env };
   for (const [key, value] of Object.entries(env)) {
     if (value === undefined) delete merged[key];
     else merged[key] = value;
   }
-  const child = spawn(...command(cmd, args), { cwd, env: merged, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  const child = spawn(...command(cmd, args), { cwd, env: merged, stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'], detached: true });
+  // A program that has gone must not take flare0 with it when it is typed to.
+  child.stdin?.on('error', () => {});
   child.stdout.on('data', (chunk) => onOutput(stripAnsi(chunk)));
   child.stderr.on('data', (chunk) => onOutput(stripAnsi(chunk)));
   const exited = new Promise((resolve) => {
@@ -108,7 +111,8 @@ export function launch(cmd, args, { cwd, env = {}, onOutput = () => {} } = {}) {
       process.kill(-child.pid, 'SIGTERM');
     } catch {}
   };
-  return { stop, exited };
+  const write = (text) => child.stdin?.writable && child.stdin.write(text);
+  return { stop, exited, write };
 }
 
 // Waits until a newly made tunnel address exists for the whole internet, then resolves true.

@@ -104,7 +104,28 @@ export function signInControl(step, job, { label, during, act }) {
       cancel,
     ];
   }
+  if (step === 'claude') return [waiting(during), h('p', { class: 'muted' }, cancel), job.url ? pasteCode(job.url, act) : null];
   return [waiting(during), h('p', { class: 'muted' }, job.url ? [out(job.url, 'Open the page again'), ' '] : null, cancel)];
+}
+
+// Claude's page ends by handing the browser back to this Mac. Some browsers and networks do not
+// allow that, and the page that results says it cannot connect. This other way through shows a
+// code on Claude's page instead, to paste here.
+function pasteCode(url, act) {
+  const error = h('p', { class: 'error', role: 'alert' });
+  const code = h('input', { type: 'text', name: 'code', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'Paste the code here', 'aria-label': 'Code from the Claude page' });
+  const form = h('form', { class: 'stack' }, code, error, h('button', { class: 'primary', type: 'submit' }, 'Continue'));
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    error.textContent = code.value.trim() ? '' : 'Paste the code from the Claude page first.';
+    if (code.value.trim()) await act('PUT', '/welcome/code', { code: code.value.trim() });
+  });
+  return h(
+    'details',
+    {},
+    h('summary', {}, 'The page said it can’t connect, or nothing happened?'),
+    h('div', { class: 'stack' }, numbered('Open the other Claude page with the button below.', 'Sign in there and press Authorize. Claude shows you a code.', 'Copy the code, paste it here and press Continue.'), out(url, 'Open the other Claude page'), form),
+  );
 }
 
 // A sign-in done again after the welcome: in Settings, and wherever one has lapsed. `done` is

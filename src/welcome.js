@@ -10,7 +10,9 @@ const TERMS_VERSION = '2';
 const DOMAIN_CHECK_MS = 10_000;
 
 const SIGN_INS = {
-  claude: { cmd: 'claude', args: ['auth', 'login'], failed: 'Claude did not finish signing in. Press the button to try again.' },
+  // Claude's page hands the browser back to this Mac. Where that fails, the page shows a code
+  // instead, which is typed to the sign-in here.
+  claude: { cmd: 'claude', args: ['auth', 'login'], input: true, failed: 'Claude did not finish signing in. Press the button to try again.', refused: 'Claude did not accept that code. Each try has a code of its own: press the button to start again, then paste the new code.' },
   github: { cmd: 'gh', args: ['auth', 'login', '--web', '--hostname', 'github.com', '--git-protocol', 'https'], failed: 'GitHub did not finish connecting. Press the button to try again.' },
   cloudflare: { cmd: 'npx', args: ['--yes', 'wrangler@4', 'login'], failed: 'Cloudflare did not finish connecting. Press the button to try again.' },
 };
@@ -135,6 +137,7 @@ export class Welcome {
     try {
       job.handle = this.launch(signIn.cmd, signIn.args, {
         env: { WRANGLER_SEND_METRICS: 'false', CLOUDFLARE_API_TOKEN: undefined, GH_TOKEN: undefined, GITHUB_TOKEN: undefined },
+        input: !!signIn.input,
         onOutput: (text) => {
           said = (said + text).slice(-6000);
           // GitHub gives a short code to type on its page; the others give only a page.
@@ -152,9 +155,19 @@ export class Welcome {
       try {
         await this.#finish(step, job);
       } catch (err) {
-        failed(err instanceof HttpError && err.friendly ? err.message : signIn.failed);
+        failed(err instanceof HttpError && err.friendly ? err.message : job.typed && signIn.refused ? signIn.refused : signIn.failed);
       }
     });
+  }
+
+  // The code Claude's page shows when it could not hand the browser back to this Mac.
+  enterCode(code) {
+    const job = this.#jobs.get('claude');
+    const text = String(code ?? '').trim();
+    if (job?.state !== 'running') throw new HttpError(400, 'Press the button to sign in to Claude first');
+    if (!text || text.length > 2000 || /\s/.test(text)) throw new HttpError(400, 'Paste the code exactly as the Claude page shows it');
+    job.typed = true;
+    job.handle.write(`${text}\n`);
   }
 
   // What the sign-in achieved is asked of the tool itself, not read from how it ended.

@@ -97,6 +97,8 @@ export function createFakes(root, { delayMs = 0, fresh = false, serve = false } 
     claudeSignedIn: !fresh,
     // How long a pretend sign-in in the browser takes.
     signInMs: delayMs * 3,
+    // The code Claude's page shows when it cannot hand the browser back to this Mac.
+    signInCode: 'demo-code#demo',
     zones: fresh ? [] : undefined,
     hold: null,
     claudeEdits: true,
@@ -316,11 +318,18 @@ export function createFakes(root, { delayMs = 0, fresh = false, serve = false } 
     const signIn = (says, agreed) => {
       queueMicrotask(() => options.onOutput?.(says));
       setTimeout(() => {
-        if (entry.stopped) return;
+        if (entry.stopped || entry.typed) return;
         if (!state.fail.signIn) agreed();
         finish(state.fail.signIn ? 1 : 0);
       }, state.signInMs);
-      return { exited, stop };
+      // A code typed to the sign-in ends it at once: the right one signs in, any other is refused.
+      const write = (text) => {
+        if (entry.stopped || entry.typed) return;
+        entry.typed = text;
+        if (text.trim() === state.signInCode) agreed();
+        finish(text.trim() === state.signInCode ? 0 : 1);
+      };
+      return { exited, stop, write };
     };
     if (cmd === 'claude' && args[0] === 'auth') return signIn("Opening browser to sign in…\nIf the browser didn't open, visit:\nhttps://claude.ai/oauth/authorize?demo\n", () => (state.claudeSignedIn = true));
     if (cmd === 'gh') return signIn('! One-time code (FLAR-E000) copied to clipboard\nOpen this URL to continue in your web browser: https://github.com/login/device\n', () => delete state.fail.gh);

@@ -173,6 +173,7 @@ export function createApp({ service, settings, push = null, autostart = null, aw
         else if (b === 'signin' && c && method === 'DELETE') welcome.cancel(c);
         else if (b === 'account' && !c && method === 'PUT') await welcome.chooseAccount((await readJson(req)).id);
         else if (b === 'key' && !c && method === 'PUT') await welcome.useKey((await readJson(req)).apiKey);
+        else if (b === 'code' && !c && method === 'PUT') welcome.enterCode((await readJson(req)).code);
         else if (b === 'skip-domain' && !c && method === 'POST') welcome.skipDomain();
         else if (b === 'terms' && !c && method === 'POST') welcome.acceptTerms();
         else if (b === 'finish' && !c && method === 'POST') return welcome.finish();

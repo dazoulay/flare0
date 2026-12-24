@@ -120,6 +120,7 @@ test('the welcome fetches Claude Code, signs in to all three, and only then lets
   assert.match((await status()).claude.job.url, /^https:\/\/claude\.ai\/oauth/);
   await until(async () => (await status()).claude.ready, 'Claude signed in');
   assert.equal((await status()).claude.job, null);
+  assert.equal((await call('PUT', '/api/welcome/code', { code: 'late' })).status, 400);
 
   await call('POST', '/api/welcome/signin/github');
   await until(async () => (await status()).github.job?.code, 'the GitHub code');
@@ -223,6 +224,31 @@ test('an Anthropic API key stands in for signing in to Claude, and a domain on t
   assert.deepEqual((await call('GET', '/api/welcome')).data.domain, { domains: ['mine.example'], skipped: false });
   await call('POST', '/api/welcome/terms');
   assert.equal((await call('POST', '/api/welcome/finish')).data.needed, false);
+});
+
+test('when Claude cannot hand the browser back, the code its page shows finishes the sign-in', async (t) => {
+  const { env, call } = await serveApp(t, { fresh: true });
+  const status = async () => (await call('GET', '/api/welcome')).data;
+  await call('POST', '/api/welcome/install');
+  await until(async () => (await status()).claude.installed, 'Claude Code installed');
+  // The browser never comes back by itself here.
+  env.state.signInMs = 60_000;
+
+  assert.equal((await call('PUT', '/api/welcome/code', { code: 'demo-code#demo' })).status, 400);
+  await call('POST', '/api/welcome/signin/claude');
+  for (const code of ['', 'two words', 'x'.repeat(2001)]) assert.equal((await call('PUT', '/api/welcome/code', { code })).status, 400);
+  assert.equal((await status()).claude.job.state, 'running');
+
+  // A code from another try is refused, and says to start again.
+  await call('PUT', '/api/welcome/code', { code: 'stale#code' });
+  await until(async () => (await status()).claude.job?.state === 'failed', 'the stale code to be refused');
+  assert.match((await status()).claude.job.error, /did not accept that code/);
+
+  await call('POST', '/api/welcome/signin/claude');
+  await call('PUT', '/api/welcome/code', { code: ' demo-code#demo ' });
+  await until(async () => (await status()).claude.ready, 'Claude signed in');
+  assert.equal((await status()).claude.job, null);
+  assert.equal(env.state.launches.filter((entry) => entry.cmd === 'claude').at(-1).typed, 'demo-code#demo\n');
 });
 
 test('a flare0 set up before the terms of use came with it, or before they changed, asks once, and serves them', async (t) => {
