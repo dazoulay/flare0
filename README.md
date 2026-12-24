@@ -1,154 +1,166 @@
-# flare0
+<p align="center">
+  <img src="site/public/icon.svg" width="112" height="112" alt="The flare0 icon">
+</p>
 
-**Type an idea, get a planned, built and deployed app, on your own Cloudflare account, GitHub and Claude plan.**
+<h1 align="center">flare0</h1>
 
-flare0 is a small web app you run on your own computer and use from your phone or desktop. You describe what you want, Claude plans it with you and builds it, and you watch the app run beside the conversation. When you are ready, one button deploys it as a Cloudflare Worker. You pay Cloudflare, GitHub and Anthropic directly; flare0 adds no markup and has no service of its own.
+<p align="center">
+  <strong>Type an idea, get a planned, built and deployed app,<br>on your own Cloudflare account, GitHub and Claude plan.</strong>
+</p>
 
-- **Yours end to end.** Code lives in your private GitHub repositories, apps run on your Cloudflare account, and Claude runs through the Claude Code you already have.
-- **Nothing to install.** No npm dependencies and no build step: Node.js and a handful of command-line tools.
-- **Phone first, desktop ready.** A one-handed interface on a phone; on a wide screen, projects on the left and a live preview beside the chat, at phone, tablet or full width.
+<p align="center">
+  <a href="https://flare0.app/download"><strong>Download for Mac</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://flare0.app">Website</a>
+  &nbsp;·&nbsp;
+  <a href="#build-from-source">Build from source</a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS-14%2B-111111?logo=apple&logoColor=white" alt="macOS 14 or later">
+  <img src="https://img.shields.io/badge/Apple%20silicon-only-555555" alt="Apple silicon only">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+</p>
+
+<p align="center">
+  <img src="site/public/screens/welcome.png" width="760" alt="The flare0 window on its first welcome screen">
+</p>
+
+flare0 is a Mac app for making web apps by talking. You describe what you want, Claude plans it with you and builds it, and you watch the app run beside the conversation. When you are ready, one button puts it on the internet as a Cloudflare Worker. You never open a terminal.
+
+- **Yours end to end.** Code lives in your private GitHub repositories, apps run on your Cloudflare account, and Claude runs on your own Claude plan. You pay Cloudflare, GitHub and Anthropic directly; flare0 adds no markup and has no service of its own.
+- **Nothing else to install.** Everything flare0 needs is inside the app, apart from Claude Code, which the app fetches from Anthropic the first time it opens.
+- **Carry on from your phone.** Flip one switch, scan a code, and keep building from anywhere while the work runs on your Mac.
 
 > flare0 is an independent open source project. It is not affiliated with or endorsed by Cloudflare, Anthropic or GitHub.
 
-## Quick start
+## Install
 
-You need [Node.js](https://nodejs.org) 24 or newer, `git`, and [Claude Code](https://claude.com/claude-code) installed and signed in.
+1. [Download flare0](https://flare0.app/download). Every version is also on the [releases page](https://github.com/dazoulay/flare0/releases).
+2. Open the downloaded file and drag flare0 into Applications.
+3. Open flare0 and follow the welcome.
+
+flare0 needs a Mac with Apple silicon and macOS 14 or later. The download is about 170 MB. After that it keeps itself up to date.
+
+> The first release is not out yet. Until it is, you can [build the app from source](#build-from-source).
+
+## What you need
+
+flare0 works through three accounts of your own. The welcome takes you through each one, a single step per screen, and ticks it off by itself when it is done.
+
+| Account | What it is for |
+| --- | --- |
+| **Claude** | Planning and building. A Claude plan, or an Anthropic API key if you prefer |
+| **GitHub** | Keeping each app's code, in a private repository |
+| **Cloudflare** | Running your apps on the internet |
+
+A domain of your own is optional. The last welcome step shows how to buy one on Cloudflare or connect one you already own, and you can skip it.
+
+To see flare0 before signing in to anything, press **Look around first** on the first screen. It opens a pretend flare0 where nothing is real and nothing you make is kept.
+
+## Features
+
+- **Plan.** Claude interviews you in rounds of short questions, each with a recommended answer, and writes down what you agree. Press **Build it** whenever you like.
+- **Build.** Watch each step as it happens: what Claude says and which files it reads and changes. Attach pictures, PDFs, documents and short videos to talk about.
+- **Preview.** The app runs on your Mac beside the chat, at phone, tablet or full width. If it reports an error, one button hands it to Claude to fix.
+- **Save and rewind.** Every change is saved and pushed to GitHub. Under each reply you can see what changed, or put the code back to that point.
+- **Go live.** One button deploys the app. From then on every change is deployed, and you can give it an address on your own domain.
+- **Phone access.** A switch in Settings shows a code to scan. Add a domain to keep one address for good.
+- **Architecture, security and costs.** A diagram read from the code, a set of automatic checks, and the last 30 days of use with an estimate of what it costs.
+- **A good Mac citizen.** Lives in the menu bar when its window is closed, can open at login, keeps pasted keys in the Keychain, and updates itself.
+
+<p align="center">
+  <img src="site/public/screens/plan.png" width="300" alt="Planning an app with Claude, at phone width">
+  &nbsp;&nbsp;
+  <img src="site/public/screens/phone.png" width="300" alt="The phone access card with its code to scan">
+</p>
+
+## Use it from your phone
+
+Open **Settings** and switch on **Phone access**. Point your phone's camera at the code and tap the link it shows. A code lets one phone in and stops working after ten minutes; after that the phone stays signed in, and there is a password for typing the address by hand.
+
+The address changes each time flare0 starts. To keep one address for good, open **Keep one address for good** on the same card and pick a name on a domain in your Cloudflare account.
+
+Your Mac does the work, so it has to be on. While phone access is on and the Mac is plugged in, flare0 keeps it awake. Closing the lid still puts it to sleep.
+
+## How it works
+
+1. **New project.** Type an idea. Leave the name blank and Claude names it; the project is created on your Mac at once, as a page with an API behind it, and its preview starts.
+2. **Planning.** Claude asks, you answer, and the plan is written into the project as you go.
+3. **Building.** Claude Code works in the project's folder with tools for reading and changing files and for reading web pages you point it at. It cannot run commands.
+4. **Saving.** Every change is committed, and pushed to a private GitHub repository.
+5. **Hosting.** A project starts on your Mac only, with nothing deployed. **Go live** deploys it as a Worker. The Hosting tab always says where the app is: *Local only*, *Live*, or *Live with changes pending*.
+6. **Delete** removes every Cloudflare resource the project created and the copy on your Mac. The GitHub repository is kept.
+
+flare0 never deploys over a Worker it did not create: if the name is taken in your account, the deploy is refused.
+
+## Privacy and security
+
+- flare0 has no server of its own and collects nothing. It talks to Claude, GitHub and Cloudflare from your Mac, as you. The one thing it asks flare0.app is whether there is a newer version.
+- The app listens only on your own Mac until you switch phone access on. Phone access goes through a Cloudflare tunnel with a real certificate, and asks for a scanned code or the password.
+- Signing in through the welcome stores no secrets in flare0. Keys you paste, and the phone access password, go in the macOS Keychain.
+- Anyone you let in through phone access can use your connected accounts, so share the code and the password with nobody you would not hand your Mac to.
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+## Uninstall
+
+Quit flare0 and drag it from Applications to the Trash. To remove what it kept as well:
+
+- Your projects and settings: `~/Library/Application Support/flare0`
+- Its log: `~/Library/Logs/flare0`
+- Saved keys: the items whose names start with `flare0` in Keychain Access
+- What macOS keeps for the window: the `app.flare0` entries in `~/Library/Caches`, `~/Library/WebKit`, `~/Library/HTTPStorages` and `~/Library/Preferences`
+
+Your apps on Cloudflare and your code on GitHub are not touched. Claude Code, which the app fetched from Anthropic, is a separate program and stays on your Mac.
+
+## Run it from the command line
+
+Underneath the Mac app is a small server with no dependencies, which runs on any computer with [Node.js](https://nodejs.org) 24 or newer, `git`, and [Claude Code](https://claude.com/claude-code) installed and signed in.
 
 ```sh
 git clone https://github.com/dazoulay/flare0.git
 cd flare0
-npm run doctor                # checks this machine and says how to fix anything missing
-npm start                     # then open http://localhost:8788
+npm run doctor   # checks this machine
+npm start        # then open http://localhost:8788
 ```
 
-There is no `npm install`. To try the interface without touching any account, run `npm run demo`, which simulates Cloudflare, GitHub and Claude.
+There is no `npm install`. To try the interface without touching any account, run `npm run demo`, which imitates Cloudflare, GitHub and Claude. Connecting accounts, reaching it from a phone, the Terminal mode and every setting are in [docs/command-line.md](docs/command-line.md).
 
-That is enough to create a project, plan it, build it and see it running locally. Saving to GitHub and deploying to Cloudflare are optional and can be connected later.
+## Build from source
 
-## Connect your accounts
-
-Open **Settings** in flare0. Each connection is optional and can be added at any time; projects that were waiting are saved, and deployed if they are live, as soon as the account they need is connected.
-
-| Account | Easiest way | Alternative |
-| --- | --- | --- |
-| **Claude** | Your Claude subscription, through the `claude` command already signed in | An Anthropic API key |
-| **GitHub** | The [GitHub CLI](https://cli.github.com), signed in with `gh auth login` | A personal access token that can create private repositories and push to them |
-| **Cloudflare** | Wrangler, signed in with `npx wrangler login` | An API token from the "Edit Cloudflare Workers" template, plus **D1: Edit** and **Account Analytics: Read** (for custom domains, add a Zone policy for those domains with **Workers Routes: Edit**) |
-
-With the "easiest way" options nothing secret is stored: flare0 asks the tool for its sign-in each time it is needed.
-
-## Use it from your phone
-
-By default flare0 only listens on the computer it runs on. There are two ways to reach it from another device.
-
-**Anywhere, through a tunnel.** Needs [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) and a password:
+On a Mac with Apple silicon and Apple's command-line tools (`xcode-select --install`; Xcode is not needed):
 
 ```sh
-FLARE0_PASSWORD='something long' FLARE0_TUNNEL=1 npm start
-```
-
-flare0 prints a `https://….trycloudflare.com` address with a real certificate. Each local preview gets a public address of its own the same way, so the app you are building opens on the same phone. The addresses change every time you start, and preview addresses have no password, only an unguessable name.
-
-**On your own network.**
-
-```sh
-HOST=0.0.0.0 FLARE0_PASSWORD='something long' npm start
-```
-
-Then open `http://<this computer's address>:8788` on the phone. Local previews listen on the same network and have no password.
-
-## How it works
-
-1. **New project.** Type an idea. Leave the name blank and Claude names it in one to three hyphenated words; a taken name gets `-2`, `-3` and so on. The project is created on this machine at once, as a page with an API behind it, and a local preview starts (`wrangler dev`, ports from 8800).
-2. **Planning.** With an idea, Claude interviews you in rounds of short questions, each with a recommended answer, and keeps a glossary (`CONTEXT.md`) and decision records (`docs/adr/`) as you go. It uses Matt Pocock's `grill-with-docs` skills when they are installed and a built-in summary of them otherwise. Press **Build it** whenever you like.
-3. **Building.** Claude Code runs headless in the project folder with file tools and the ability to read web pages you point it at, so it cannot run commands. You watch each step as it happens: what Claude says and which files it reads and edits. You can attach files to a prompt (pictures, PDFs, documents, short videos) with the + button, by dropping them on the page or by pasting, and discuss them with Claude. Claude cannot watch a video, so it is sent with a few still frames taken from it. If the running app reports an error, a banner offers to hand it to Claude to fix. Each project can use its own model. **Chats** starts a fresh conversation when a long one has drifted, and lets you return to any earlier one, which Claude resumes with its memory of it.
-4. **Saving.** Every change is committed automatically, and pushed to a private GitHub repository once GitHub is connected. Under each reply, **View changes** shows what it changed and **Rewind to here** puts the code back to that point, as a new change on top so nothing is lost. The **Code** tab lists the files to read.
-5. **Hosting.** A project starts in **dev mode**: built and previewed on this machine, with nothing deployed. **Go live** deploys it as a Worker, and from then on every change is deployed. The Hosting tab always says where the app is, *Local only*, *Live*, or *Live with changes pending* when the code has moved on since the last deploy, and where the code is kept. There you can also give the live app an address on a domain of your own that is on your Cloudflare account; Wrangler sets up the DNS record and certificate.
-6. **Architecture.** A diagram and inventory read from the code itself: the Worker, its pages, API routes, storage and tables.
-7. **Security.** A set of automatic checks of the code. They are pattern matches, not an audit.
-8. **Costs.** For a deployed app, the last 30 days of requests, errors and CPU time, with an estimate at Workers paid rates.
-9. **Terminal.** Build has two modes, Chat (the default) and Terminal. Terminal opens the full interactive Claude Code interface on the project's own conversation, running in `tmux` and drawn at your screen's width. When the session ends, what was said in it joins the Chat thread and its changes are saved. It also shows the command to continue the same conversation from a terminal on the computer. Needs `tmux`.
-10. **Delete** removes every Cloudflare resource the project created and the local copy. The GitHub repository is kept.
-
-flare0 never deploys over a Worker it did not create: if the name is taken in your account, the deploy is refused.
-
-## Configuration
-
-Everything is set with environment variables.
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `PORT` | `8788` | Port to listen on |
-| `HOST` | `127.0.0.1` | Address to listen on. Anything else requires a password |
-| `FLARE0_PASSWORD` | none | Password for the web interface |
-| `FLARE0_TUNNEL_NAME` | none | Run a named Cloudflare tunnel you created with `cloudflared tunnel create`, to use your own domain instead of a random address. Needs a password, like `FLARE0_TUNNEL` |
-| `FLARE0_DOMAINS` | every domain on the account | Comma-separated domains to offer for app addresses, the first one suggested, such as `apps.example,example.com` |
-| `FLARE0_USER` | none | A username to ask for along with the password |
-| `FLARE0_NO_PASSWORD` | off | Set to `1` to listen on a network with no password. Anyone on that network can then use flare0 |
-| `FLARE0_TUNNEL` | off | Set to `1` to open a Cloudflare quick tunnel with a public HTTPS address. Requires a password, unless `FLARE0_NO_PASSWORD=1` is also set, which lets in anyone who has the link |
-| `FLARE0_TERMINAL` | off | Set to `1` to allow Terminal sessions from other devices (always allowed on this machine) |
-| `FLARE0_TOOLS` | none | Extra Claude Code tools the chat may use, comma-separated, such as `mcp__chrome-devtools` to let it open pages in a browser you have set up in Claude Code. Anyone who can sign in to flare0 can then use them |
-| `FLARE0_REPO_PREFIX` | `flare0-` | Put in front of each project's name to form its GitHub repository name. Set it empty for no prefix |
-| `FLARE0_DATA_DIR` | `~/.flare0` | Database and project working copies |
-
-## Security
-
-flare0 drives real accounts and writes code on your computer, so treat access to it like access to your terminal.
-
-- It listens only on `127.0.0.1` unless you say otherwise, and refuses to listen on a network without a password unless you set `FLARE0_NO_PASSWORD=1`.
-- Sign-in uses an HttpOnly, SameSite cookie; ten wrong passwords lock sign-in for fifteen minutes; requests from other sites are refused.
-- A Terminal session is a real Claude Code that can run commands with whatever permissions your Claude Code settings give it. It is off for other devices unless you set `FLARE0_TERMINAL=1`.
-- Pasted API tokens are stored unencrypted in the SQLite database in the data directory and are never sent back to the browser. Signing in with Wrangler and the GitHub CLI stores none.
-- Put flare0 behind a real certificate (the tunnel, or a reverse proxy) before using it outside a network you trust.
-
-To report a vulnerability, see [SECURITY.md](SECURITY.md).
-
-## Using a Claude subscription
-
-flare0 has no AI client of its own and never sees your Claude login. Each prompt runs the Claude Code command already signed in on your machine (`claude -p`, resuming the project's conversation), exactly as you could from a terminal. That makes it a remote control for your own tool on your own computer. A service that runs Claude for other people needs API keys instead.
-
-## Development
-
-```sh
-npm test        # node:test suites, run against simulated services
-npm run demo    # the interface with everything simulated
-```
-
-```
-bin/flare0.js        Starts the server: reads the environment, optional tunnel, shutdown
-src/server.js          HTTP API, sign-in and static files
-src/projects.js        The project lifecycle: create, plan, build, save, deploy, delete
-src/claude.js          Runs Claude Code headless; the planning and building instructions
-src/settings.js        Connections to Cloudflare, GitHub and Claude
-src/doctor.js          The setup check behind `flare0 doctor`
-src/cloudflare.js      Cloudflare REST and analytics calls
-src/costs.js           Cost estimate from usage
-src/github.js, git.js  Repository creation and local git
-src/preview.js         Local previews with wrangler dev, and their public addresses
-src/terminal.js        Terminal sessions: interactive Claude Code inside tmux
-src/transcript.js      Reads Claude Code's record of a conversation back into the Chat thread
-src/inspect.js         Architecture inventory and security checks
-src/templates.js       The files a new project starts with
-src/db.js              SQLite storage and its numbered migrations
-src/demo.js            Simulated Cloudflare, GitHub, Wrangler and Claude, for the demo and tests
-public/                The interface: index.html, style.css and ES modules under js/
-test/                  Tests
-macos/                 The Mac app: a window and a menu bar icon around the same server, in Swift
-site/                  flare0.app, the page the Mac app is downloaded from
-```
-
-### The Mac app
-
-flare0 is also a Mac app for people who do not use a terminal: this same server with a Node of its own and every tool it drives inside the app, in its own window. On first opening it downloads Claude Code and walks through signing in to Claude, GitHub and Cloudflare. It can be reached from a phone by scanning a code, keeps pasted keys in the Keychain, and updates itself. It has not been released yet. To build it on an Apple silicon Mac with Apple's command-line tools (`xcode-select --install`; Xcode is not needed):
-
-```sh
-macos/build.sh                  # makes macos/build/flare0.app, signed for this Mac only
+macos/build.sh               # makes macos/build/flare0.app
 open macos/build/flare0.app
 ```
 
-How it is put together, and how a release is made, is in [macos/README.md](macos/README.md). The words used for its parts are in [CONTEXT.md](CONTEXT.md) and the decisions behind it in [docs/adr](docs/adr). The page it is downloaded from is the Worker in [`site/`](site).
+The app is signed for your Mac only and does not update itself. How it is put together, and how a release is made, is in [macos/README.md](macos/README.md).
 
-Everything outside flare0 is reached through three injected functions (`fetch`, `exec`, `launch`), which is how the demo and the tests replace it. See [CONTRIBUTING.md](CONTRIBUTING.md) before sending a change.
+## Contributing
+
+Changes are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) first.
+
+```sh
+npm test                      # every test, against imitated services
+npm run demo                  # the interface with everything imitated
+FLARE0_SHELL=1 npm run demo   # the same, as the Mac app shows it
+```
+
+| Folder | What is in it |
+| --- | --- |
+| `bin/`, `src/` | The server: projects, Claude, GitHub, Cloudflare, previews |
+| `public/` | The interface: plain HTML, CSS and ES modules |
+| `macos/` | The Mac app: a window and a menu bar icon around the server, in Swift |
+| `site/` | [flare0.app](https://flare0.app), the page the Mac app is downloaded from |
+| `test/` | Tests |
+
+Everything outside flare0 is reached through three injected functions (`fetch`, `exec`, `launch`), which is how the demo and the tests replace it.
+
+## Acknowledgements
+
+The Mac app ships with [Node.js](https://nodejs.org), [git](https://git-scm.com), the [GitHub CLI](https://cli.github.com), [cloudflared](https://github.com/cloudflare/cloudflared), [Wrangler](https://github.com/cloudflare/workers-sdk) and [Sparkle](https://sparkle-project.org), each unchanged and under its own license; see [macos/NOTICES.md](macos/NOTICES.md). Planning follows the approach of Matt Pocock's `grill-with-docs` skills.
 
 ## License
 

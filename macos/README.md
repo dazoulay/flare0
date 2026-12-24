@@ -1,6 +1,6 @@
 # The Mac app
 
-flare0 as a Mac app: the same server as the command-line version, with a Node of its own and every tool it drives inside the app, shown in its own window. The words used for its parts are in [CONTEXT.md](../CONTEXT.md) and the decisions behind it in [docs/adr](../docs/adr).
+flare0 as a Mac app: the same server as the command-line version, with a Node of its own and every tool it drives inside the app, shown in its own window.
 
 It needs an Apple silicon Mac with macOS 14 or later. Building it needs Apple's command-line tools (`xcode-select --install`); Xcode is not needed.
 

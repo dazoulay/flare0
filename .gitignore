@@ -6,6 +6,7 @@ node_modules
 *.log
 .env
 .env.*
+.wrangler
 
 # The Mac app: build output and downloaded tools
 macos/.build
