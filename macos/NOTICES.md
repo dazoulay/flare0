@@ -1,6 +1,6 @@
 # What ships inside flare0
 
-The flare0 Mac app contains these programs, each unchanged from its maker's release and each under its own license. flare0 itself is MIT licensed.
+The flare0 Mac app contains these programs, each unchanged from its maker's release and each under its own license. flare0 itself is under the Elastic License 2.0.
 
 | Program | License | Where it comes from |
 | --- | --- | --- |

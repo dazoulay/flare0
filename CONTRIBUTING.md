@@ -28,6 +28,8 @@ You need Node.js 24 or newer and `git`. There are no dependencies to install.
 2. Keep each pull request to one change, with a description of what it does and how you checked it.
 3. Update the README when behaviour or configuration changes.
 
+flare0 is under the [Elastic License 2.0](LICENSE). By sending a change you agree that it is released under that license.
+
 ## Reporting security problems
 
 Please do not open a public issue. See [SECURITY.md](SECURITY.md).

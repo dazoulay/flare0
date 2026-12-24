@@ -10,7 +10,7 @@
     "app-builder",
     "ai"
   ],
-  "license": "MIT",
+  "license": "Elastic-2.0",
   "type": "module",
   "bin": {
     "flare0": "bin/flare0.js"

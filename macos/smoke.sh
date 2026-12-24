@@ -22,7 +22,7 @@ shell=$!
 trap 'kill $shell 2>/dev/null || true; rm -f "$log"' EXIT
 
 tries=0
-until grep -Eq "The page reads:.*(Welcome to flare0|New project)" "$log"; do
+until grep -Eq "The page reads:.*(Welcome to flare0|Step [0-9] of [0-9]|New project)" "$log"; do
   tries=$((tries + 1))
   if [ "$tries" -gt 60 ] || ! kill -0 "$shell" 2>/dev/null; then
     echo "The app did not show its interface:" >&2
