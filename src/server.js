@@ -156,6 +156,9 @@ export function createApp({ service, settings, push = null, autostart = null, aw
           // Only said where it applies: in the Mac app's own window, and in a "look around" copy.
           ...(mac && (welcome || phone) ? { welcome: !!welcome?.needed(), phone: !!phone } : {}),
           ...(back ? { lookAround: back } : {}),
+          // A signed-in phone is told the address that never changes, when there is one, so it
+          // can tell whether it is on it: only then is an icon on its Home Screen worth making.
+          ...(!mac && phone && authed(req, way) ? { permanent: phone.lasting?.hostname ?? null } : {}),
         };
       }
       if (a === 'login' && method === 'POST' && !b) return login(req, res, way);

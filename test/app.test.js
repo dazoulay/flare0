@@ -246,6 +246,9 @@ test('phone access opens a way in that always asks for the password, and a tunne
   assert.equal(signedIn.status, 200);
   const cookie = { ...host, Cookie: signedIn.headers.get('set-cookie').split(';')[0] };
   assert.equal((await phone('GET', '/api/projects', undefined, cookie)).status, 200);
+  // A signed-in phone is told there is no permanent address yet; nobody else is told anything.
+  assert.equal((await phone('GET', '/api/session', undefined, cookie)).data.permanent, null);
+  assert.equal('permanent' in (await call('GET', '/api/session')).data, false);
   // What belongs to the Mac itself is not offered to a phone, signed in or not.
   assert.equal((await phone('GET', '/api/phone', undefined, cookie)).status, 404);
   assert.equal((await phone('PUT', '/api/phone', { on: false }, cookie)).status, 404);
@@ -315,6 +318,13 @@ test('a lasting phone address is a name on the owner’s domain, made by cloudfl
   assert.equal((await call('PUT', '/api/phone/address', { hostname: 'other.mine.example' })).status, 409);
   await until(() => env.phone.status().lasting, 'the address to be made');
   await until(() => env.phone.status().state === 'on', 'phone access on its lasting address');
+  // A phone that signs in is now told that address, to know when it is on it.
+  const target = env.state.launches.filter((entry) => entry.cmd === 'cloudflared' && entry.args.includes('run')).at(-1).args[4];
+  const viaDoor = caller(target);
+  const entered = await viaDoor('POST', '/api/login', { password: env.phone.status().password }, { Host: 'flare0.mine.example' });
+  const asPhone = { Host: 'flare0.mine.example', Cookie: entered.headers.get('set-cookie').split(';')[0] };
+  assert.equal((await viaDoor('GET', '/api/session', undefined, asPhone)).data.permanent, 'flare0.mine.example');
+  assert.equal('permanent' in (await viaDoor('GET', '/api/session', undefined, { Host: 'flare0.mine.example' })).data, false);
 
   const made = env.state.execs.filter((entry) => entry.cmd === 'cloudflared').map((entry) => entry.args);
   const name = made[0][2];

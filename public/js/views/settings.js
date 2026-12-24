@@ -1,6 +1,7 @@
 import { api } from '../api.js';
 import { backHeader, h, icon, setTitle, submitting, toast, view } from '../dom.js';
 import { pref } from '../format.js';
+import { couldInstall, homeScreenSheet } from '../homescreen.js';
 import { nav } from '../nav.js';
 import { isOn, obstacle, turnOff, turnOn } from '../push.js';
 import { session } from '../session.js';
@@ -142,6 +143,15 @@ export async function settingsView(my) {
     starting('effort', 'Effort', EFFORTS),
   );
 
+  // On a phone using the permanent address: the steps for keeping flare0 on its Home Screen.
+  const homeScreen = h('div', {});
+  couldInstall().then((can) => {
+    if (!can || !nav.isCurrent(my)) return;
+    homeScreen.replaceChildren(
+      h('section', { class: 'card stack' }, h('h2', {}, 'On your Home Screen'), h('p', { class: 'muted' }, 'Keep flare0 among your apps: it opens full screen and can send you notifications.'), h('button', { type: 'button', onclick: homeScreenSheet }, 'Show me how')),
+    );
+  });
+
   const claudeReady = ai.mode === 'subscription' || ai.apiKeySet;
   const theme = pref.get('theme', 'dark');
   const done = [cloudflare.configured, github.configured, claudeReady].filter(Boolean).length;
@@ -212,6 +222,7 @@ export async function settingsView(my) {
       github.configured ? more('Change sign-in', githubSetup) : githubSetup,
     ),
     app ? phoneCard(my) : null,
+    homeScreen,
     notices,
     startup,
     h(

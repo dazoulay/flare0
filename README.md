@@ -82,7 +82,7 @@ To see flare0 before signing in to anything, press **Look around first** on the 
 
 Open **Settings** and switch on **Phone access**. Point your phone's camera at the code and tap the link it shows. A code lets one phone in and stops working after ten minutes; after that the phone stays signed in, and there is a password for typing the address by hand.
 
-Under **Address** on the same card you choose between two kinds. A **temporary address** needs no setup and changes each time flare0 starts. A **permanent address** is a name on a domain in your Cloudflare account, like `flare0.yourname.com`, and never changes. A permanent address made a moment ago can take a few minutes to reach every phone: if yours says the site cannot be reached, wait a little and try again.
+Under **Address** on the same card you choose between two kinds. A **temporary address** needs no setup and changes each time flare0 starts. A **permanent address** is a name on a domain in your Cloudflare account, like `flare0.yourname.com`, and never changes. A permanent address made a moment ago can take a few minutes to reach every phone: if yours says the site cannot be reached, wait a little and try again. On a permanent address, your phone also offers to put flare0 on its Home Screen and shows the steps, so it opens like any app.
 
 Your Mac does the work, so it has to be on. While the Mac is plugged in, flare0 keeps it awake, unless you switch that off in Settings. Closing the lid still puts it to sleep.
 

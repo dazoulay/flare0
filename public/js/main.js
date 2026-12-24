@@ -1,6 +1,7 @@
 import { api, onUnauthorized } from './api.js';
 import { focusHeading, h, holdFocus, scrollPage, sheet, toast, view } from './dom.js';
 import { drawTabs } from './home.js';
+import { suggestHomeScreen } from './homescreen.js';
 import { nav } from './nav.js';
 import './panels.js';
 import { startWorker } from './push.js';
@@ -30,7 +31,10 @@ async function route() {
   lookAroundBar(info.lookAround);
   // In the Mac app nothing else is offered until the welcome has been finished once.
   if (info.welcome) hideConnections();
-  else if (info.authenticated) checkConnections();
+  else if (info.authenticated) {
+    checkConnections();
+    suggestHomeScreen();
+  }
   if (info.welcome) return welcomeView(my).catch((err) => view.replaceChildren(h('h1', {}, 'flare0'), h('p', { class: 'error', role: 'alert' }, err.message), h('button', { onclick: route }, 'Try again')));
   const hash = location.hash.slice(1);
   // A screen drawn again in place keeps the keyboard where it was; a new screen is read from its heading.
