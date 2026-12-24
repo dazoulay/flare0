@@ -30,6 +30,9 @@ Settings are environment variables; see the README.`);
 }
 
 const demo = command === '--demo';
+// What the Mac app listens for on this program's output, to bring its window forward.
+const FRONT = 'flare0: bring the window forward';
+
 // Started by the Mac app, which adds the welcome and phone access, opens at login by its own
 // means, and keeps secrets in the Keychain.
 // With --demo as well, it is the Mac app's welcome and phone access with everything simulated.
@@ -95,7 +98,7 @@ if (demo) {
   // cut their Claude conversations loose, since Claude Code files those by folder.
   const before = join(homedir(), '.appflare');
   dataDir = process.env.FLARE0_DATA_DIR ?? (existsSync(before) && !existsSync(join(homedir(), '.flare0')) ? before : join(homedir(), '.flare0'));
-  runtime = createRuntime({ dataDir, previewHost, sharePreviews: tunnel, liveSessions, repoPrefix, appDomains, app: shell, appProgram: (shell && process.env.FLARE0_APP) || null, skills: skillsDir, keychain: (shell && process.env.FLARE0_KEYCHAIN) || null });
+  runtime = createRuntime({ dataDir, previewHost, sharePreviews: tunnel, liveSessions, repoPrefix, appDomains, app: shell, appProgram: (shell && process.env.FLARE0_APP) || null, skills: skillsDir, keychain: (shell && process.env.FLARE0_KEYCHAIN) || null, front: () => console.log(FRONT) });
   await runtime.secrets.load();
 }
 

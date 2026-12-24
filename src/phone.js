@@ -35,8 +35,8 @@ export class PhoneAccess {
 
   // `door` makes the password-asking way in (see createApp). `confirm` waits until a quick
   // address really works for the whole internet before it is shown.
-  constructor({ store, secrets, door, previews = null, launch = realLaunch, exec = realExec, confirm = addressIsPublic, home = homedir(), retryMs = RETRY_MS }) {
-    Object.assign(this, { store, secrets, door, previews, launch, exec, confirm, home, retryMs });
+  constructor({ store, secrets, door, previews = null, launch = realLaunch, exec = realExec, confirm = addressIsPublic, home = homedir(), retryMs = RETRY_MS, front = () => {} }) {
+    Object.assign(this, { store, secrets, door, previews, launch, exec, confirm, home, retryMs, front });
   }
 
   get password() {
@@ -246,6 +246,8 @@ export class PhoneAccess {
       setup.handle = null;
       if (this.#setup !== setup) return;
       if (!existsSync(join(this.home, '.cloudflared', 'cert.pem'))) throw new Error('Cloudflare was not given permission. Try again, and press Authorize on the page that opens.');
+      // The person is on Cloudflare's page in the browser. The code to scan is back in flare0.
+      this.front();
     }
     setup.step = 'make';
     setup.url = null;

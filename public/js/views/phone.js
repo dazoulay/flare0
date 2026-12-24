@@ -51,6 +51,8 @@ function permanentSetup(status, domains, act) {
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     const { sub, zone } = Object.fromEntries(new FormData(form));
+    // The card is not redrawn around someone typing, so the keyboard leaves the box first.
+    document.activeElement?.blur?.();
     act('PUT', '/phone/address', { hostname: `${sub.trim().replace(/\.+$/, '')}.${zone}` }, error);
   });
   return [form];

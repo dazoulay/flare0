@@ -118,8 +118,11 @@ test('the welcome fetches Claude Code, signs in to all three, and only then lets
   assert.equal(now.claude.job.state, 'running');
   await until(async () => (await status()).claude.job?.url, 'the Claude page to open');
   assert.match((await status()).claude.job.url, /^https:\/\/claude\.ai\/oauth/);
+  assert.equal(env.fronts.length, 0);
   await until(async () => (await status()).claude.ready, 'Claude signed in');
   assert.equal((await status()).claude.job, null);
+  // The sign-in was agreed to in the browser, so flare0 asks for its own window back.
+  assert.equal(env.fronts.length, 1);
   assert.equal((await call('PUT', '/api/welcome/code', { code: 'late' })).status, 400);
 
   await call('POST', '/api/welcome/signin/github');
@@ -380,7 +383,10 @@ test('a lasting phone address is a name on the owner’s domain, made by cloudfl
   await until(() => env.phone.status().setup?.url, 'the Cloudflare page to open');
   assert.match(env.phone.status().setup.url, /^https:\/\/dash\.cloudflare\.com\/argotunnel/);
   assert.equal((await call('PUT', '/api/phone/address', { hostname: 'other.mine.example' })).status, 409);
+  assert.equal(env.fronts.length, 0);
   await until(() => env.phone.status().lasting, 'the address to be made');
+  // Agreeing happened in the browser, so flare0 asks for its own window back, once.
+  assert.equal(env.fronts.length, 1);
   await until(() => env.phone.status().state === 'on', 'phone access on its lasting address');
   // A phone that signs in is now told that address, to know when it is on it.
   const target = env.state.launches.filter((entry) => entry.cmd === 'cloudflared' && entry.args.includes('run')).at(-1).args[4];

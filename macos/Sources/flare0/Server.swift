@@ -16,6 +16,8 @@ final class Server {
 
   private(set) var state: State = .starting
   var onChange: ((State) -> Void)?
+  /// The server asks for the window when a step the person did in their browser is over.
+  var onFront: (() -> Void)?
 
   private var process: Process?
   private var input: Pipe?
@@ -104,6 +106,7 @@ final class Server {
     log?.write(data)
     output += String(decoding: data, as: UTF8.self)
     if output.count > 20_000 { output = String(output.suffix(10_000)) }
+    if String(decoding: data, as: UTF8.self).contains("flare0: bring the window forward") { onFront?() }
     if state == .starting, output.contains("flare0 is running at"), let url = URL(string: "http://127.0.0.1:\(port)/") {
       set(.running(url))
     }

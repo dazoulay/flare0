@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     NSApp.mainMenu = mainMenu()
     statusItem = menuBarItem()
     server.onChange = { [weak self] state in self?.show(state) }
+    server.onFront = { [weak self] in self?.browser.show() }
     // Opened by the Mac starting up, flare0 stays out of the way behind its menu bar icon.
     if !LoginItem.openedThisLaunch { browser.show() }
     server.start()

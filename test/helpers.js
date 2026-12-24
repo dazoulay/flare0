@@ -11,7 +11,9 @@ export async function makeEnv(t, { connect = true, app = false, fresh = false, s
   const dataDir = mkdtempSync(join(tmpdir(), 'flare0-test-'));
   const fakes = createFakes(dataDir, { fresh });
   const logged = [];
-  const runtime = createRuntime({ dataDir, dbPath: ':memory:', fetch: fakes.fetch, exec: fakes.exec, launch: fakes.launch, transcriptsRoot: join(dataDir, 'claude-projects'), log: (err) => logged.push(err), app, appProgram: app ? 'flare0-app' : null, platform: app ? 'darwin' : process.platform, skills, home: dataDir, phoneConfirm: async () => !fakes.state.fail.confirm });
+  // How many times flare0 asked for its own window to come forward.
+  const fronts = [];
+  const runtime = createRuntime({ front: () => fronts.push(Date.now()), dataDir, dbPath: ':memory:', fetch: fakes.fetch, exec: fakes.exec, launch: fakes.launch, transcriptsRoot: join(dataDir, 'claude-projects'), log: (err) => logged.push(err), app, appProgram: app ? 'flare0-app' : null, platform: app ? 'darwin' : process.platform, skills, home: dataDir, phoneConfirm: async () => !fakes.state.fail.confirm });
   // Projects default to dev mode; most tests exercise deploying, so they opt out unless they say otherwise.
   const create = runtime.service.create.bind(runtime.service);
   runtime.service.create = (input = {}) => create({ dev: false, ...input });
@@ -27,7 +29,7 @@ export async function makeEnv(t, { connect = true, app = false, fresh = false, s
     runtime.store.close();
     rmSync(dataDir, { recursive: true, force: true });
   });
-  return { ...runtime, ...fakes, dataDir, logged };
+  return { ...runtime, ...fakes, dataDir, logged, fronts };
 }
 
 export function remoteLog(env, slug) {

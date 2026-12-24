@@ -25,9 +25,10 @@ export class Welcome {
   #claude = { at: 0, installed: false, signedIn: false };
   #domains = { at: 0, names: [] };
 
-  constructor({ store, settings, exec = realExec, launch = realLaunch, changed = () => {} }) {
+  constructor({ store, settings, exec = realExec, launch = realLaunch, changed = () => {}, front = () => {} }) {
     // Told whenever a sign-in has just been made, here or again later from Settings.
     this.changed = changed;
+    this.front = front;
     this.store = store;
     this.settings = settings;
     this.exec = exec;
@@ -185,6 +186,7 @@ export class Welcome {
         // More than one Cloudflare account, or none yet: the person picks, or finishes signing up.
         const accounts = await this.settings.wranglerAccounts();
         if (!accounts.length) throw Object.assign(new HttpError(400, 'This Cloudflare sign-in has no account yet. Finish creating it on the Cloudflare page, confirm your email address, then try again.'), { friendly: true });
+        this.front();
         job.state = 'choose';
         job.accounts = accounts.map(({ id, name }) => ({ id, name }));
         return;
@@ -192,6 +194,8 @@ export class Welcome {
     }
     this.#jobs.delete(step);
     this.changed();
+    // The person is in the browser, where they agreed. The next thing to do is back in flare0.
+    this.front();
   }
 
   async chooseAccount(id) {
