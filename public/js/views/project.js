@@ -383,6 +383,8 @@ export async function projectView(id, my) {
       // Wrangler takes a few seconds to come up; look again so "Starting…" resolves.
       if (project.preview && !project.preview.ready) setTimeout(() => refresh().then(loadPanel).catch(() => {}), 4000);
     },
+    // Claude's review of the architecture is a turn like any other, so it shows in the conversation.
+    review: async () => (await run('POST', '/review')) && showTab('chat'),
     // Hands a security finding to Claude as the next prompt, and shows the conversation.
     fix: async (finding) => (await run('POST', '/prompts', { prompt: `Fix this security finding and tell me what you changed.\n\n${finding.title}: ${finding.detail}` })) && showTab('chat'),
     // With `strict` a failure is thrown, so the form that asked can show it beside the field.

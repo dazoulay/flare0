@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { deferred, makeEnv, remoteFile, remoteLog } from './helpers.js';
@@ -378,7 +379,7 @@ test('an idea opens a planning conversation that only builds and deploys on Buil
   assert.equal(project.runs[1].output, 'I am waiting for your answers.');
   assert.equal(project.url, null);
   assert.equal(env.state.execs.filter((e) => e.cmd === 'npx').length, 0);
-  assert.match(remoteFile(env, 'recipes', 'CONTEXT.md'), /recipe box/);
+  assert.match(remoteFile(env, 'recipes', 'GLOSSARY.md'), /recipe box/);
 
   const plan = env.state.execs.find((e) => e.cmd === 'claude');
   assert.match(plan.args.join(' '), /grilling session/);
@@ -1037,6 +1038,65 @@ test('mentioning another project tells Claude where its files are', async (t) =>
   // What is shown in the conversation is only what was typed.
   assert.ok(!env.service.detail(project.id).runs.findLast((run) => run.kind === 'prompt').prompt.includes('Its files are in'));
   assert.ok(Array.isArray(env.service.commands()) && env.service.commands().length > 0);
+});
+
+test('a new project starts set up for the engineering skills, with nobody asked anything', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Set Up' });
+  const files = await env.service.files(project.id);
+  for (const path of ['CLAUDE.md', 'docs/agents/domain.md', 'docs/agents/issue-tracker.md']) assert.ok(files.includes(path), path);
+  // Without the skills to hand there is no triage skill, so no labels for it.
+  assert.ok(!files.includes('docs/agents/triage-labels.md'));
+  const claude = (await env.service.file(project.id, 'CLAUDE.md')).text;
+  assert.match(claude, /^# Set Up\n\n## Agent skills\n\n### Issue tracker\n\n.*`docs\/agents\/issue-tracker\.md`\.\n\n### Domain docs\n\n.*`GLOSSARY\.md`.*`docs\/agents\/domain\.md`\.\n$/);
+  assert.match((await env.service.file(project.id, 'docs/agents/domain.md')).text, /GLOSSARY\.md/);
+  // The glossary itself is not made until there is a term to put in it.
+  assert.ok(!files.includes('GLOSSARY.md'));
+});
+
+test('with the skills inside the app, their own setup files are used and go with every turn', async (t) => {
+  const skills = mkdtempSync(join(tmpdir(), 'flare0-skills-'));
+  t.after(() => rmSync(skills, { recursive: true, force: true }));
+  const seeds = join(skills, 'skills/engineering/setup-matt-pocock-skills');
+  mkdirSync(seeds, { recursive: true });
+  for (const name of ['domain.md', 'issue-tracker-local.md', 'triage-labels.md']) writeFileSync(join(seeds, name), `# Seed ${name}\n`);
+  const env = await makeEnv(t, { skills });
+  const project = await ready(env, { name: 'Seeded' });
+  assert.equal((await env.service.file(project.id, 'docs/agents/domain.md')).text, '# Seed domain.md\n');
+  // The triage skill is not among them, so its labels are left out.
+  assert.ok(!(await env.service.files(project.id)).includes('docs/agents/triage-labels.md'));
+  mkdirSync(join(skills, 'skills/engineering/triage'));
+  writeFileSync(join(skills, 'skills/engineering/triage/SKILL.md'), '# Triage\n');
+  const labelled = await ready(env, { name: 'Labelled' });
+  assert.equal((await env.service.file(labelled.id, 'docs/agents/triage-labels.md')).text, '# Seed triage-labels.md\n');
+  assert.match((await env.service.file(labelled.id, 'CLAUDE.md')).text, /### Triage labels/);
+  env.service.prompt(project.id, 'Add a title');
+  await env.service.idle();
+  const args = env.state.execs.findLast((call) => call.cmd === 'claude').args;
+  assert.equal(args[args.indexOf('--plugin-dir') + 1], skills);
+});
+
+test('the architecture can be reviewed: Claude writes a page and asks which idea to take further', async (t) => {
+  const env = await makeEnv(t);
+  const planning = await ready(env, { name: 'Not Yet', idea: 'A thing' });
+  await assert.rejects(env.service.review(planning.id), { status: 409 });
+  const project = await ready(env, { name: 'Reviewed' });
+  await assert.rejects(env.service.reviewPage(project.id), { status: 404 });
+  assert.equal((await env.service.insights(project.id)).review, null);
+  env.state.claudeWrites = { '.flare0/review.html': '<h1>Two ideas</h1>' };
+  env.state.claudeAsks = [{ question: 'Which idea should we explore?', header: 'Review', multiSelect: false, options: [{ label: 'Fold the storage code together (Recommended)', description: 'One module.' }, { label: 'Leave it as it is', description: 'Nothing changes.' }] }];
+  const run = await env.service.review(project.id);
+  assert.deepEqual([run.kind, run.prompt], ['prompt', 'Review the architecture']);
+  await env.service.idle();
+  const sent = env.state.execs.findLast((call) => call.cmd === 'claude').input;
+  assert.match(sent, /deepening opportunities/);
+  assert.match(sent, /Recent changes, newest first:\n- Initial commit from flare0/);
+  assert.equal(String(await env.service.reviewPage(project.id)), '<h1>Two ideas</h1>');
+  assert.ok((await env.service.insights(project.id)).review);
+  // The page is beside the code, not part of it.
+  assert.ok(!(await env.service.files(project.id)).some((path) => path.startsWith('.flare0')));
+  const last = env.service.detail(project.id).runs.findLast((entry) => entry.kind === 'prompt');
+  assert.equal(last.activity.find((step) => step.kind === 'ask').questions[0].question, 'Which idea should we explore?');
 });
 
 test('an at sign points Claude at a file of this project, and nothing outside it', async (t) => {

@@ -65,7 +65,7 @@ function architecture(files) {
     ...section(toml, '[[queues.producers]]').map((b) => ({ type: 'Queue', name: b.binding, detail: b.queue })),
     ...section(toml, '[ai]').map((b) => ({ type: 'Workers AI', name: b.binding, detail: null })),
   ];
-  const docs = files.map((file) => file.name).filter((name) => name === 'CONTEXT.md' || name.startsWith('docs/adr/'));
+  const docs = files.map((file) => file.name).filter((name) => name === 'GLOSSARY.md' || name === 'CONTEXT.md' || name.startsWith('docs/adr/'));
   return {
     worker: { name: field('name'), entry: field('main'), compatibilityDate: field('compatibility_date') },
     frontend: assetsDir ? { directory: assetsDir, pages: files.filter((file) => inAssets(file) && file.name.endsWith('.html')).map((file) => file.name.slice(assetsDir.length)) } : null,

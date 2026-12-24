@@ -129,6 +129,8 @@ final class Server {
     let places = [tools.appendingPathComponent("bin").path, resources.appendingPathComponent("node/bin").path, "\(home)/.local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
     env["PATH"] = places.joined(separator: ":")
     env["FLARE0_WRANGLER"] = tools.appendingPathComponent("wrangler/node_modules/wrangler/bin/wrangler.js").path
+    // The engineering skills that go with every turn Claude takes.
+    env["FLARE0_SKILLS"] = resources.appendingPathComponent("skills").path
     // Secrets are kept by this program itself, asked for as `flare0 keychain …`.
     env["FLARE0_KEYCHAIN"] = Bundle.main.executablePath
     env["HOST"] = "127.0.0.1"

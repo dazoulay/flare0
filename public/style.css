@@ -365,6 +365,7 @@ a.link b { color: var(--accent); }
 /* ---------- Project: architecture ---------- */
 
 svg.arch { display: block; width: 100%; height: auto; }
+iframe.review { display: block; width: 100%; height: min(70vh, 40rem); border: 1px solid var(--line); border-radius: 1rem; background: var(--field); }
 .arch .node { fill: var(--field); stroke: var(--line); stroke-width: 1.5; }
 .arch .node.main { fill: var(--accent); stroke: var(--accent); }
 .arch .node-kind { fill: var(--muted); font-size: 7.5px; font-weight: 700; letter-spacing: 0.08em; }

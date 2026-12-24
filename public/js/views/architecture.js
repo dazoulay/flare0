@@ -1,5 +1,5 @@
 import { h, svg } from '../dom.js';
-import { count } from '../format.js';
+import { ago, count } from '../format.js';
 
 const WIDTH = 340;
 const NODE = { w: 88, h: 54 };
@@ -67,8 +67,25 @@ function diagram(project, arch) {
 
 const fact = (label, items) => items.length > 0 && h('div', { class: 'fact' }, h('span', { class: 'kind' }, label), h('span', {}, items.join(', ')));
 
-export function architecturePanel(project, { architecture: arch }) {
+// A review by Claude of how the code is put together: what would make it easier to change, as a
+// page to read, with the choice of what to do about it asked in the conversation.
+function reviewCard(project, review, actions) {
+  const planning = project.phase === 'plan';
+  const start = h('button', { class: review ? '' : 'primary', type: 'button', disabled: planning || project.busy, onclick: () => actions.review() }, review ? 'Review again' : 'Review the architecture');
+  return h(
+    'section',
+    { class: 'card stack' },
+    h('h2', {}, 'Architecture review'),
+    h('p', { class: 'muted' }, planning ? 'Once the app is built, Claude can review how its code is put together.' : review ? `Last reviewed ${ago(review)}. Claude asks in the chat which idea to take further; nothing changes until you pick one.` : 'Claude reads the code and suggests what would make the app easier to change and to test. Nothing changes until you pick an idea.'),
+    // Claude wrote the page, so it is shown shut in a frame of its own.
+    review && h('iframe', { class: 'review', title: 'Architecture review', src: `/api/projects/${project.id}/review?at=${encodeURIComponent(review)}`, sandbox: 'allow-scripts', loading: 'lazy' }),
+    h('div', { class: 'row' }, start),
+  );
+}
+
+export function architecturePanel(project, { architecture: arch, review }, actions) {
   return [
+    reviewCard(project, review, actions),
     h('section', { class: 'card stack' }, diagram(project, arch)),
     h(
       'section',

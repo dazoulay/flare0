@@ -286,6 +286,18 @@ export function createApp({ service, settings, push = null, autostart = null, st
           res.end(content);
           return RAW;
         }
+        if (b && c === 'review' && method === 'POST') {
+          const run = await service.review(b);
+          res.statusCode = 202;
+          return run;
+        }
+        if (b && c === 'review' && method === 'GET') {
+          // Claude wrote this page, so it is shown shut in a sandbox: its scripts may draw its
+          // diagrams, but it is not this site and cannot reach anything that is.
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': 'sandbox allow-scripts', 'X-Content-Type-Options': 'nosniff' });
+          res.end(await service.reviewPage(b));
+          return RAW;
+        }
         if (b && c === 'files' && method === 'GET') return url.searchParams.has('path') ? service.file(b, url.searchParams.get('path')) : service.files(b);
         if (b && c === 'versions' && method === 'GET') return service.versions(b);
         if (b && c === 'versions' && method === 'POST') {

@@ -17,6 +17,11 @@ GIT_SHA256=50d3cc0c2370304a137f52083912607b458fd05b2e1fed323379a8d264b5582a
 GH_VERSION=2.108.0
 GH_SHA256=1d64e18a3b08c9c22109179b4c7e71efee59851afdcf36a67f0dbedbb77dc509
 CLOUDFLARED_VERSION=2026.12.2
+# Matt Pocock's skills, at the commit his release was tagged from. The checksum is of GitHub's
+# archive of that commit.
+SKILLS_VERSION=1.3.2
+SKILLS_COMMIT=d1478fcb140db0b93c0c8df17bcfd311844749d0
+SKILLS_SHA256=46de4a4946e910edcf7af3d3b91761aa4ee5549e47caac8d4e7fff75972b516c
 CLOUDFLARED_SHA256=9a01239dc2fbdb1af4b7ea7230db612069ae2e6a2ca4466ee70e18b04b7156e3
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -50,6 +55,7 @@ fetch "node-$NODE_VERSION.tar.xz" "https://nodejs.org/dist/v$NODE_VERSION/node-v
 fetch "git-$GIT_VERSION.tar.gz" "https://github.com/desktop/dugite-native/releases/download/$GIT_BUILD" "$GIT_SHA256"
 fetch "gh-$GH_VERSION.zip" "https://github.com/cli/cli/releases/download/v$GH_VERSION/gh_${GH_VERSION}_macOS_arm64.zip" "$GH_SHA256"
 fetch "cloudflared-$CLOUDFLARED_VERSION.tgz" "https://github.com/cloudflare/cloudflared/releases/download/$CLOUDFLARED_VERSION/cloudflared-darwin-arm64.tgz" "$CLOUDFLARED_SHA256"
+fetch "skills-$SKILLS_VERSION.tar.gz" "https://github.com/mattpocock/skills/archive/$SKILLS_COMMIT.tar.gz" "$SKILLS_SHA256"
 
 # The whole Node, npm included, is unpacked beside the downloads: its npm installs Wrangler below,
 # so building needs no Node of your own. Only the node program itself goes into the app.
@@ -125,6 +131,40 @@ cp "$here/wrangler/package.json" "$here/wrangler/package-lock.json" "$tools/wran
 (cd "$tools/wrangler" && PATH="$node/bin:$PATH" "$node/bin/node" "$node/lib/node_modules/npm/bin/npm-cli.js" ci --ignore-scripts --omit=dev --no-audit --no-fund --loglevel=error)
 # Built for Intel Macs, which the app does not run on.
 rm -rf "$tools/wrangler/node_modules/@cloudflare/workerd-darwin-64" "$tools/wrangler/node_modules/@esbuild/darwin-x64" "$tools/wrangler/node_modules/@img"/*-x64
+
+# The engineering skills Claude works by, as a Claude Code plugin. Only the ones that work without
+# running commands go in, since nothing in flare0 runs commands: the rest (test-first development,
+# code review, pull requests, triage and the like) would only send Claude after tools it lacks.
+skills="$resources/skills"
+rm -rf "$cache/unpack-skills"
+mkdir -p "$cache/unpack-skills" "$skills/.claude-plugin" "$skills/skills/engineering" "$skills/skills/productivity"
+tar -xzf "$cache/skills-$SKILLS_VERSION.tar.gz" -C "$cache/unpack-skills" --strip-components 1
+for skill in engineering/codebase-design engineering/diagnosing-bugs engineering/domain-modeling engineering/grill-with-docs \
+  engineering/improve-codebase-architecture engineering/research engineering/setup-matt-pocock-skills productivity/grilling; do
+  cp -R "$cache/unpack-skills/skills/$skill" "$skills/skills/$skill"
+done
+cp "$cache/unpack-skills/LICENSE" "$skills/LICENSE"
+cp "$cache/unpack-skills/LICENSE" "$tools/licenses/skills.txt"
+cat > "$skills/.claude-plugin/plugin.json" <<EOF
+{
+  "name": "mattpocock-skills",
+  "version": "$SKILLS_VERSION",
+  "description": "Matt Pocock's agent skills, the ones flare0 uses.",
+  "author": { "name": "Matt Pocock", "url": "https://www.aihero.dev" },
+  "repository": "https://github.com/mattpocock/skills",
+  "license": "MIT",
+  "skills": [
+    "./skills/engineering/codebase-design",
+    "./skills/engineering/diagnosing-bugs",
+    "./skills/engineering/domain-modeling",
+    "./skills/engineering/grill-with-docs",
+    "./skills/engineering/improve-codebase-architecture",
+    "./skills/engineering/research",
+    "./skills/engineering/setup-matt-pocock-skills",
+    "./skills/productivity/grilling"
+  ]
+}
+EOF
 
 cp "$here/NOTICES.md" "$tools/licenses/NOTICES.md"
 

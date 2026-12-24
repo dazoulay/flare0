@@ -2,11 +2,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, resolve, sep } from 'node:path';
-import { BUILD_PROMPT, BUILD_REQUEST, MODELS, runClaude, suggestName } from './claude.js';
+import { BUILD_PROMPT, BUILD_REQUEST, MODELS, REVIEW_FILE, reviewRequest, runClaude, suggestName } from './claude.js';
 import { estimateCost } from './costs.js';
 import * as git from './git.js';
 import { inspectProject } from './inspect.js';
-import { D1_PLACEHOLDER, templateFiles } from './templates.js';
+import { D1_PLACEHOLDER, setupFiles, templateFiles } from './templates.js';
 import { Terminals } from './terminal.js';
 import { defaultTranscriptsRoot, readTurns } from './transcript.js';
 import { HttpError, slugify, tail } from './util.js';
@@ -60,10 +60,12 @@ export class ProjectService {
   #live = new Map(); // run id -> steps taken so far, while Claude is still working
   #sessions = new Map(); // projects with a live session open -> when it opened; its turns and changes are saved when it ends
 
-  constructor({ store, settings, dataDir, exec, previews = null, terminals = null, terminalOffered = true, repoPrefix = '', appDomains = [], transcriptsRoot = defaultTranscriptsRoot(), notify = null, log = console.error }) {
+  constructor({ store, settings, dataDir, exec, previews = null, terminals = null, terminalOffered = true, skills = null, repoPrefix = '', appDomains = [], transcriptsRoot = defaultTranscriptsRoot(), notify = null, log = console.error }) {
     this.notify = notify;
     // The Mac app is for people who do not use a terminal: there, the live session is not shown at all.
     this.terminalOffered = terminalOffered;
+    // A folder of skills that goes with every turn, and whose setup every new project starts with.
+    this.skills = skills;
     this.store = store;
     this.settings = settings;
     this.exec = exec;
@@ -271,7 +273,7 @@ export class ProjectService {
     const others = this.store.listProjects().filter((project) => project.id !== id && named.has(project.slug) && project.status === 'ready');
     if (!others.length) return text;
     const lines = others.map((project) => `- %${project.slug} is "${project.name}". Its files are in ${this.dir(project)}${project.url ? `, and it is live at ${project.url}` : ''}.`);
-    return `${text}\n\nThis message mentions ${others.length === 1 ? 'another of my projects' : 'other projects of mine'}. Read ${others.length === 1 ? 'its' : 'their'} files with Read, Glob and Grep to answer or to borrow from; CONTEXT.md and docs/ there explain ${others.length === 1 ? 'it' : 'them'}, where they exist. Never change anything outside this project.\n${lines.join('\n')}`;
+    return `${text}\n\nThis message mentions ${others.length === 1 ? 'another of my projects' : 'other projects of mine'}. Read ${others.length === 1 ? 'its' : 'their'} files with Read, Glob and Grep to answer or to borrow from; the glossary (GLOSSARY.md or CONTEXT.md) and docs/ there explain ${others.length === 1 ? 'it' : 'them'}, where they exist. Never change anything outside this project.\n${lines.join('\n')}`;
   }
 
   // Changes only the name shown for a project. Its folder, repository and web address were made
@@ -333,7 +335,7 @@ export class ProjectService {
       const dir = this.dir(project);
       await mkdir(this.projectsDir, { recursive: true });
       await mkdir(dir);
-      for (const [path, content] of Object.entries(templateFiles({ name, slug, d1: project.wants_d1 ? { id: D1_PLACEHOLDER, name: slug } : null }))) {
+      for (const [path, content] of Object.entries({ ...templateFiles({ name, slug, d1: project.wants_d1 ? { id: D1_PLACEHOLDER, name: slug } : null }), ...setupFiles({ name, skills: this.skills }) })) {
         await mkdir(dirname(join(dir, path)), { recursive: true });
         await writeFile(join(dir, path), content);
       }
@@ -465,7 +467,7 @@ export class ProjectService {
       // After a rewind the files no longer match what Claude remembers of this conversation.
       const rewound = store.listRuns(id).filter((entry) => entry.id !== run.id && ['prompt', 'plan', 'rewind'].includes(entry.kind)).at(-1)?.kind === 'rewind';
       if (rewound && sessionId) text = `${REWOUND_NOTE}\n\n${text}`;
-      const reply = await runClaude({ exec, cwd: dir, prompt: text, sessionId, apiKey, mode, model: project.model, signal: stopper.signal, onStep: (step) => steps.push(step), talk: (say) => this.#talks.set(id, { say, steps }), onStart: (start) => Array.isArray(start.slash_commands) && store.setSetting(COMMANDS, JSON.stringify(start.slash_commands.filter((name) => typeof name === 'string' && !name.startsWith('_')).slice(0, 300))) });
+      const reply = await runClaude({ exec, cwd: dir, prompt: text, sessionId, apiKey, mode, model: project.model, skills: this.skills, signal: stopper.signal, onStep: (step) => steps.push(step), talk: (say) => this.#talks.set(id, { say, steps }), onStart: (start) => Array.isArray(start.slash_commands) && store.setSetting(COMMANDS, JSON.stringify(start.slash_commands.filter((name) => typeof name === 'string' && !name.startsWith('_')).slice(0, 300))) });
       store.updateProject(id, { claude_session_id: reply.sessionId });
       // The last thing Claude says is the reply itself, so it is not repeated as a step.
       if (steps.at(-1)?.kind === 'say') steps.pop();
@@ -601,9 +603,7 @@ export class ProjectService {
     if (files.length > MAX_FILES) throw new HttpError(400, `Attach ${MAX_FILES} files at most`);
     const dir = this.dir(project);
     await mkdir(join(dir, ATTACHMENTS), { recursive: true });
-    const exclude = join(dir, '.git', 'info', 'exclude');
-    const excluded = await readFile(exclude, 'utf8').catch(() => '');
-    if (!excluded.includes(`${ATTACHMENTS}/`)) await writeFile(exclude, `${excluded.replace(/\n*$/, '\n')}${ATTACHMENTS}/\n`);
+    await this.#exclude(dir, `${ATTACHMENTS}/`);
     const saved = [];
     const stamp = Date.now();
     for (const [index, file] of files.entries()) {
@@ -703,6 +703,34 @@ export class ProjectService {
     if (project.phase !== 'plan') throw new HttpError(409, 'This project is already being built');
     this.store.updateProject(id, { phase: 'build' });
     return this.#start({ ...project, phase: 'build' }, 'Build it', BUILD_REQUEST, 'build');
+  }
+
+  // Has Claude review the architecture: it writes what it found as a page, then asks which of its
+  // suggestions to take further. Nothing is changed until the owner picks one.
+  async review(id) {
+    const project = this.#ready(id);
+    if (project.phase !== 'build') throw new HttpError(409, 'Build the app first: there is nothing to review yet');
+    const dir = this.dir(project);
+    await this.#exclude(dir, '.flare0/');
+    const history = (await git.log(this.exec, dir).catch(() => [])).slice(0, 30).map((version) => `- ${version.title}`).join('\n');
+    return this.#start(project, 'Review the architecture', reviewRequest(history), 'build');
+  }
+
+  // The page the last review left, and when: served shut in a sandbox, since Claude wrote it.
+  async reviewPage(id) {
+    const project = this.#get(id);
+    try {
+      return await readFile(join(this.dir(project), REVIEW_FILE));
+    } catch {
+      throw new HttpError(404, 'No review yet');
+    }
+  }
+
+  // Keeps a folder that sits beside the code out of its repository.
+  async #exclude(dir, folder) {
+    const exclude = join(dir, '.git', 'info', 'exclude');
+    const excluded = await readFile(exclude, 'utf8').catch(() => '');
+    if (!excluded.split('\n').includes(folder)) await writeFile(exclude, `${excluded.replace(/\n*$/, '\n')}${folder}\n`);
   }
 
   // Dev mode on: stop deploying (whatever is already live stays live). Off: go live now.
@@ -903,6 +931,8 @@ export class ProjectService {
     const project = this.#get(id);
     if (project.status !== 'ready') throw new HttpError(409, 'This project did not finish setting up');
     const insights = await inspectProject(this.dir(project), project);
+    // When the architecture was last reviewed, if it has been.
+    insights.review = statSync(join(this.dir(project), REVIEW_FILE), { throwIfNoEntry: false })?.mtime.toISOString() ?? null;
     const { cf } = this.settings.connections();
     let usage = null;
     if (cf && this.store.listResources(id).some((r) => r.type === 'worker')) {

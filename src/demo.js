@@ -15,6 +15,26 @@ const cfError = (message, status) => json({ success: false, errors: [{ message }
 // With `fresh`, it is a Mac nothing has been set up on: no Claude Code, and nobody signed in to
 // anything, until the welcome's own steps change that.
 // What the simulated Claude asks while planning.
+// What the pretend Claude finds when asked to review the architecture.
+const DEMO_REVIEW = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Architecture review</title>
+<style>body{font:16px/1.5 -apple-system,system-ui,sans-serif;margin:0;padding:1.25rem;background:#0f1115;color:#e9eaee}h1{font-size:1.4rem}article{background:#191c23;border-radius:1rem;padding:1rem 1.1rem;margin:1rem 0}h2{font-size:1.05rem;margin:0 0 .4rem}.badge{display:inline-block;font-size:.75rem;font-weight:700;padding:.15rem .6rem;border-radius:1rem;background:#1f4d3a;color:#7be0b0}.badge.maybe{background:#4d401f;color:#e0c47b}p{margin:.4rem 0;color:#b9bcc6}</style>
+<h1>Two ways to make this app easier to change</h1>
+<article><span class="badge">Strong</span><h2>Keep everything about saving in one place</h2><p><b>Files:</b> src/index.js</p><p>Reading and writing entries is spread over every route. Gathering it behind one small module means a change to how things are saved touches one file, and it can be tested without the web server.</p></article>
+<article><span class="badge maybe">Worth exploring</span><h2>Split the page from its data</h2><p><b>Files:</b> public/index.html</p><p>The page builds its own data in three places. One loader would make the page simpler to restyle.</p></article>
+<p><b>Top recommendation:</b> the first. It is small, and it makes every later feature cheaper.</p>`;
+const DEMO_REVIEW_QUESTIONS = [
+  {
+    question: 'Which idea should we explore?',
+    header: 'Review',
+    multiSelect: false,
+    options: [
+      { label: 'Keep saving in one place (Recommended)', description: 'Small, and it makes every later feature cheaper.' },
+      { label: 'Split the page from its data', description: 'Makes the page simpler to restyle.' },
+      { label: 'Leave it as it is', description: 'Nothing changes.' },
+    ],
+  },
+];
+
 const DEMO_QUESTIONS = [
   {
     question: 'Who is it for?',
@@ -206,7 +226,7 @@ export function createFakes(root, { delayMs = 0, fresh = false } = {}) {
         return { code: 0, stdout: JSON.stringify({ type: 'result', is_error: false, result: state.suggestedName ?? 'Fresh Idea', session_id: 'naming' }), stderr: '' };
       }
       const planning = args.join(' ').includes('grilling session');
-      if (state.claudeEdits) appendFileSync(join(options.cwd, planning ? 'CONTEXT.md' : 'NOTES.md'), `- ${options.input}\n`);
+      if (state.claudeEdits) appendFileSync(join(options.cwd, planning ? 'GLOSSARY.md' : 'NOTES.md'), `- ${options.input}\n`);
       // Tests can have the simulated Claude write particular files.
       for (const [path, text] of Object.entries(state.claudeWrites ?? {})) {
         mkdirSync(dirname(join(options.cwd, path)), { recursive: true });
@@ -215,9 +235,14 @@ export function createFakes(root, { delayMs = 0, fresh = false } = {}) {
       const sessionId = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : `session-${++state.sessions}`;
       // While planning it asks the way the real one is told to: with its question tool, which
       // flare0 answers by telling it to wait. Tests can have it ask while building too.
-      const questions = state.claudeAsks ?? (planning ? DEMO_QUESTIONS : null);
+      const reviewing = options.input.startsWith("Review this project's architecture");
+      if (reviewing && !state.claudeWrites) {
+        mkdirSync(join(options.cwd, '.flare0'), { recursive: true });
+        writeFileSync(join(options.cwd, '.flare0/review.html'), DEMO_REVIEW);
+      }
+      const questions = state.claudeAsks ?? (planning ? DEMO_QUESTIONS : reviewing ? DEMO_REVIEW_QUESTIONS : null);
       const text = questions ? 'I am waiting for your answers.' : `Done: ${options.input}`;
-      const file = join(options.cwd, planning ? 'CONTEXT.md' : 'NOTES.md');
+      const file = join(options.cwd, planning ? 'GLOSSARY.md' : 'NOTES.md');
       const stream = [
         { type: 'assistant', message: { content: [{ type: 'text', text: 'Let me look at the project.' }, { type: 'tool_use', name: 'Read', input: { file_path: join(options.cwd, 'src/index.js') } }] } },
         ...(state.claudeEdits ? [{ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Edit', input: { file_path: file } }] } }] : []),

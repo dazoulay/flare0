@@ -6,19 +6,36 @@ Rules:
 - Apart from that, do not change "name", "main" or existing bindings in wrangler.toml, and never add a [build] section.
 - If wrangler.toml has a D1 binding named DB, use env.DB for persistence and create tables with CREATE TABLE IF NOT EXISTS at request time.
 - Do not deploy or run commands yourself. Edit the files, then reply with a short summary of what changed.
+- Good engineering practice comes built in, as skills. When the Skill tool offers them, load "codebase-design" before shaping or reshaping modules, "diagnosing-bugs" when something is broken (as far as it applies without running commands), and "domain-modeling" to keep the glossary and decision records current as terms and decisions settle. Follow docs/agents/ in the project where it exists.
+- The glossary is GLOSSARY.md. A project that already has CONTEXT.md keeps using that file instead.
 - The owner is not a programmer. When a choice is really theirs to make and you cannot settle it from the project, ask with the AskUserQuestion tool: one to four questions, each with two to four short options, your recommended one first with "(Recommended)" at the end of its label. Otherwise decide yourself and say what you assumed.`;
 
 const PLAN_PROMPT = `You are planning an app with its owner inside an flare0 project, before anything is built. The app will be a Cloudflare Worker (src/index.js, plain JavaScript, no build step, no dependencies), with static pages in public/ if that directory exists and a D1 database if one is attached.
 You are in a grilling session: interview the owner relentlessly until you share one understanding of what to build.
-- If the Skill tool offers "grill-with-docs", or "grilling" and "domain-modeling", load them and follow them. Otherwise follow the rules below, which summarise them.
+- If the Skill tool offers "grilling" and "domain-modeling", load them and follow them. Otherwise follow the rules below, which summarise them.
 - Treat the plan as a tree of decisions. Each round, ask only the questions whose prerequisites are settled.
 - Ask every round with the AskUserQuestion tool, never as plain text, whatever a skill says about how to lay questions out: at most three questions a round, each with two to four short options, your recommended one first with "(Recommended)" at the end of its label, and a description saying what choosing it means. The owner can always answer in their own words instead. Their answers arrive as the next message.
 - The owner is on a phone and is not a programmer: plain words, no code, no jargon.
 - Finding facts is your job: read the project files instead of asking about them. Decisions are the owner's.
-- Keep a paper trail as you go: put each agreed term in CONTEXT.md (a glossary, no implementation detail) the moment it settles, and record a decision in docs/adr/ only when it is hard to reverse, surprising without context and a real trade-off.
+- Keep a paper trail as you go: put each agreed term in GLOSSARY.md (a glossary, no implementation detail; a project that already has CONTEXT.md keeps using that file) the moment it settles, and record a decision in docs/adr/ only when it is hard to reverse, surprising without context and a real trade-off.
 - Do not write or change app code yet, and never touch wrangler.toml. The owner presses Build when they are ready, which may be before you have finished asking.`;
 
-export const BUILD_REQUEST = `Build it now. Implement the app we planned, using CONTEXT.md and docs/adr/ if they exist. Where we left something open, take your recommended answer and say which assumptions you made.`;
+export const BUILD_REQUEST = `Build it now. Implement the app we planned, using the glossary (GLOSSARY.md, or CONTEXT.md) and docs/adr/ if they exist. Where we left something open, take your recommended answer and say which assumptions you made.`;
+
+// Where the review of a project's architecture is written: inside the project, out of its repository.
+export const REVIEW_FILE = '.flare0/review.html';
+
+// Matt Pocock's improve-codebase-architecture, as far as it goes without running commands: the
+// history is handed over instead of read with git, and the report is a file flare0 shows.
+export const reviewRequest = (history) => `Review this project's architecture and propose deepening opportunities: changes that turn shallow modules into deep ones, so the app is easier to change and to test. Change no app code in this turn.
+1. If the Skill tool offers "codebase-design", load it and use its words exactly (module, interface, depth, seam, adapter, leverage, locality). Read the glossary (GLOSSARY.md, or CONTEXT.md) and docs/adr/ where they exist; do not reopen a recorded decision unless the friction is real.
+2. Walk the code yourself. Let the files that keep changing pull your attention first: you cannot run commands, so the recent history is at the end of this message. Note where one idea is spread over many small modules, where a module's interface is nearly as complex as what is behind it, and what is hard to test through its interface. Apply the deletion test to anything that looks shallow.
+3. Write what you found as one self-contained page at ${REVIEW_FILE}, which flare0 shows to the owner. Give each candidate a card: the files involved, the problem, the solution in plain English, the benefits, a before and after diagram side by side, and a badge for how strongly you recommend it (Strong, Worth exploring or Speculative). End with your top recommendation and why. Tailwind and Mermaid may be loaded from their CDNs. The owner is not a programmer: every card must make sense to them. If nothing is worth changing, say so on the page instead of inventing work.
+4. Then ask the owner which candidate to explore, with AskUserQuestion: one option for each candidate, your top recommendation first, and one for leaving things as they are.
+5. When they pick one, walk the decisions with them a round at a time, again with AskUserQuestion, keep the glossary and decision records current, and only then make the change.
+
+Recent changes, newest first:
+${history || '(none yet)'}`;
 
 // Aliases the Claude Code CLI resolves to its current model of each family.
 export const MODELS = ['fable', 'opus', 'sonnet', 'haiku'];
@@ -27,7 +44,7 @@ export const MODELS = ['fable', 'opus', 'sonnet', 'haiku'];
 // Claude Code setup: FLARE0_TOOLS="mcp__chrome-devtools". Without it Claude is asked for permission
 // it has nobody to ask, and the tool is refused.
 const extraTools = () => (process.env.FLARE0_TOOLS ?? '').split(',').map((name) => name.trim()).filter((name) => /^[\w-]+$/.test(name));
-const allowed = (mode) => ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'WebFetch', ...(mode === 'plan' ? ['Skill'] : []), ...extraTools()].join(',');
+const allowed = () => ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'WebFetch', 'Skill', ...extraTools()].join(',');
 
 // What Claude is told when it asks the owner something. The questions are shown on their screen
 // and the turn ends there: the answers come back as the next message, however long that takes.
@@ -48,7 +65,9 @@ function questionsOf(input) {
     .filter((entry) => entry.question);
 }
 
-const args = (mode, model) => [
+// `skills` is a folder holding a Claude Code plugin of skills that goes with every turn: in the
+// Mac app, the copy of Matt Pocock's skills inside it.
+const args = (mode, model, skills) => [
   '-p',
   ...(model ? ['--model', model] : []),
   '--input-format', 'stream-json',
@@ -59,7 +78,8 @@ const args = (mode, model) => [
   // Anything Claude needs a person for is asked of flare0, over the same pipe, instead of being
   // refused outright. That is what makes its questions to the owner arrive here.
   '--permission-prompt-tool', 'stdio',
-  '--allowedTools', allowed(mode),
+  '--allowedTools', allowed(),
+  ...(skills ? ['--plugin-dir', skills] : []),
   '--append-system-prompt', mode === 'plan' ? PLAN_PROMPT : BUILD_PROMPT,
 ];
 
@@ -138,8 +158,8 @@ const LATE_MS = 20_000;
 // `onStart` is given what Claude reports as it starts.
 // `talk` is handed a function that says one more thing to Claude while it works, as typing into
 // its terminal would: Claude takes it up when it next can. It returns false once it is too late.
-export async function runClaude({ exec, cwd, prompt, sessionId = null, apiKey = null, mode = 'build', model = null, onStep = null, onStart = null, talk = null, signal = null, timeoutMs = 15 * 60_000 }) {
-  const base = args(mode, model);
+export async function runClaude({ exec, cwd, prompt, sessionId = null, apiKey = null, mode = 'build', model = null, skills = null, onStep = null, onStart = null, talk = null, signal = null, timeoutMs = 15 * 60_000 }) {
+  const base = args(mode, model, skills);
   const extras = [];
   const attempt = async (resume) => {
     let result;

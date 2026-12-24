@@ -74,6 +74,8 @@ if (!/^[A-Za-z0-9._-]*$/.test(repoPrefix)) {
   console.error('FLARE0_REPO_PREFIX may only contain letters, numbers, dots, dashes and underscores.');
   process.exit(1);
 }
+// Skills that go with every turn Claude takes: in the Mac app, Matt Pocock's, which ship inside it.
+const skillsDir = process.env.FLARE0_SKILLS && existsSync(join(process.env.FLARE0_SKILLS, 'skills')) ? process.env.FLARE0_SKILLS : null;
 let runtime;
 let dataDir;
 if (demo) {
@@ -93,7 +95,7 @@ if (demo) {
   // cut their Claude conversations loose, since Claude Code files those by folder.
   const before = join(homedir(), '.appflare');
   dataDir = process.env.FLARE0_DATA_DIR ?? (existsSync(before) && !existsSync(join(homedir(), '.flare0')) ? before : join(homedir(), '.flare0'));
-  runtime = createRuntime({ dataDir, previewHost, sharePreviews: tunnel, liveSessions, repoPrefix, appDomains, app: shell, keychain: (shell && process.env.FLARE0_KEYCHAIN) || null });
+  runtime = createRuntime({ dataDir, previewHost, sharePreviews: tunnel, liveSessions, repoPrefix, appDomains, app: shell, skills: skillsDir, keychain: (shell && process.env.FLARE0_KEYCHAIN) || null });
   await runtime.secrets.load();
 }
 

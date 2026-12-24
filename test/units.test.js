@@ -224,7 +224,7 @@ test('claude runs headless with file-only tools and the prompt on stdin', async 
   const { cmd, args, options } = calls[0];
   assert.equal(cmd, 'claude');
   assert.ok(args.includes('-p'));
-  assert.equal(args[args.indexOf('--allowedTools') + 1], 'Read,Edit,Write,Glob,Grep,WebFetch');
+  assert.equal(args[args.indexOf('--allowedTools') + 1], 'Read,Edit,Write,Glob,Grep,WebFetch,Skill');
   assert.equal(args[args.indexOf('--permission-mode') + 1], 'acceptEdits');
   assert.ok(!args.includes('--resume'));
   assert.equal(options.cwd, '/proj');
@@ -275,7 +275,7 @@ test('extra tools can be allowed by name, and anything that is not a plain name 
     let seen;
     const exec = async (_command, args) => ((seen = args), { code: 0, stdout: JSON.stringify({ type: 'result', result: 'ok', session_id: 's' }), stderr: '' });
     await runClaude({ exec, cwd: '/tmp', prompt: 'hi' });
-    assert.equal(seen[seen.indexOf('--allowedTools') + 1], 'Read,Edit,Write,Glob,Grep,WebFetch,mcp__chrome-devtools');
+    assert.equal(seen[seen.indexOf('--allowedTools') + 1], 'Read,Edit,Write,Glob,Grep,WebFetch,Skill,mcp__chrome-devtools');
   } finally {
     delete process.env.FLARE0_TOOLS;
   }
