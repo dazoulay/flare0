@@ -4,6 +4,7 @@ import { pref } from '../format.js';
 import { nav } from '../nav.js';
 import { isOn, obstacle, turnOff, turnOn } from '../push.js';
 import { session } from '../session.js';
+import { EFFORTS, MODELS } from '../sheets.js';
 import { loadMachine, machineCard } from './machine.js';
 import { phoneCard } from './phone.js';
 import { signInAgain } from './welcome.js';
@@ -118,6 +119,29 @@ export async function settingsView(my) {
   claudeForm.addEventListener('change', showKey);
   showKey();
 
+  // What a new project starts with. Each choice is kept as soon as it is made.
+  const defaults = settings.defaults ?? { model: 'opus', effort: 'medium' };
+  const starting = (name, label, choices) => {
+    const select = h('select', { name }, choices.map(([value, text]) => h('option', { value, selected: value === defaults[name] }, text)));
+    select.addEventListener('change', async () => {
+      try {
+        await api('PUT', '/settings/defaults', { [name]: select.value });
+        toast('Saved');
+      } catch (err) {
+        toast(err.message);
+      }
+    });
+    return h('label', {}, label, select);
+  };
+  const newProjects = h(
+    'section',
+    { class: 'card stack' },
+    h('h2', {}, 'New projects'),
+    h('p', { class: 'muted' }, 'The Claude model a new project starts with, and how hard it thinks before it answers. Each project can change both from its chat.'),
+    starting('model', 'Model', MODELS),
+    starting('effort', 'Effort', EFFORTS),
+  );
+
   const claudeReady = ai.mode === 'subscription' || ai.apiKeySet;
   const theme = pref.get('theme', 'dark');
   const done = [cloudflare.configured, github.configured, claudeReady].filter(Boolean).length;
@@ -203,5 +227,6 @@ export async function settingsView(my) {
       ),
     ),
     card('spark', 'Claude', claudeReady, ai.mode === 'subscription' ? 'Claude subscription' : 'Anthropic API key', claudeForm),
+    newProjects,
   );
 }

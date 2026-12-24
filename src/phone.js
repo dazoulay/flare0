@@ -6,6 +6,7 @@ import { HttpError, addressIsPublic, exec as realExec, launch as realLaunch } fr
 
 const JOIN_MS = 10 * 60_000;
 const RETRY_MS = 15_000;
+const FRESH_MS = 15 * 60_000;
 const MAX_RETRIES = 5;
 const QUICK_ADDRESS = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/;
 const HOSTNAME = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
@@ -48,10 +49,17 @@ export class PhoneAccess {
     return hostname && tunnel ? { hostname, tunnel } : null;
   }
 
+  // A lasting address made in the last few minutes. The internet's directory of names (DNS)
+  // learns a new name place by place, so for a while some phones cannot find it yet.
+  get #fresh() {
+    const made = Number(this.store.getSetting('phone_hostname_at'));
+    return !!this.lasting && made > 0 && Date.now() - made < FRESH_MS;
+  }
+
   // What the Mac's own window is told. The password is in it, so this is never sent to a phone.
   status() {
     const setup = this.#setup && { state: this.#setup.state, step: this.#setup.step, url: this.#setup.url, error: this.#setup.error };
-    return { state: this.#state, url: this.#url, error: this.#error, password: this.password, lasting: this.lasting?.hostname ?? null, setup };
+    return { state: this.#state, url: this.#url, error: this.#error, password: this.password, lasting: this.lasting?.hostname ?? null, fresh: this.#fresh, setup };
   }
 
   // Comes back on by itself when flare0 starts, if it was on when flare0 stopped.
@@ -86,8 +94,14 @@ export class PhoneAccess {
         onOutput: (text) => {
           if (this.#tunnel !== tunnel || this.#state !== 'starting') return;
           if (lasting) {
-            // A lasting address is already known; it works once the tunnel has connected.
-            if (/Registered tunnel connection/.test(text)) this.#ready(`https://${lasting.hostname}`);
+            // A lasting address is already known; it works once the tunnel has connected. One
+            // made a moment ago is first waited for, so the code shown leads somewhere. If the
+            // wait runs out it is shown anyway: the name may be known to all but the one asked.
+            if (!/Registered tunnel connection/.test(text) || checking) return;
+            const address = `https://${lasting.hostname}`;
+            if (!this.#fresh) return this.#ready(address);
+            checking = true;
+            this.confirm(address).then(() => this.#tunnel === tunnel && this.#state === 'starting' && this.#ready(address));
             return;
           }
           const address = text.match(QUICK_ADDRESS)?.[0];
@@ -249,6 +263,7 @@ export class PhoneAccess {
     const before = this.lasting;
     this.store.setSetting('phone_tunnel', name);
     this.store.setSetting('phone_hostname', hostname);
+    this.store.setSetting('phone_hostname_at', String(Date.now()));
     if (before) await this.#cloudflared(['tunnel', 'delete', '-f', before.tunnel]).catch(() => {});
     await this.#restart();
   }

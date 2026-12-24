@@ -152,15 +152,15 @@ export class Store {
       .run(key, String(value));
   }
 
-  createProject({ name, slug, phase = 'build', wantsD1 = false, model = null, dev = true, dir = null }) {
+  createProject({ name, slug, phase = 'build', wantsD1 = false, model = null, effort = null, dev = true, dir = null }) {
     const id = randomUUID();
     const at = now();
     this.db
       .prepare(
-        `INSERT INTO projects (id, name, slug, status, created_at, last_worked_at, phase, wants_d1, model, dev, dir)
-         VALUES (?, ?, ?, 'creating', ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO projects (id, name, slug, status, created_at, last_worked_at, phase, wants_d1, model, effort, dev, dir)
+         VALUES (?, ?, ?, 'creating', ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, name, slug, at, at, phase, wantsD1 ? 1 : 0, model, dev ? 1 : 0, dir);
+      .run(id, name, slug, at, at, phase, wantsD1 ? 1 : 0, model, effort, dev ? 1 : 0, dir);
     this.startConversation(id);
     return this.getProject(id);
   }

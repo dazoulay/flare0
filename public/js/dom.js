@@ -4,6 +4,18 @@ export const view = document.getElementById('view');
 export const sheet = document.getElementById('sheet');
 const toastEl = document.getElementById('toast');
 
+// Scrolls the page. Beside a preview the conversation column scrolls by itself (the body, so the
+// scrollbar sits next to the chat); everywhere else the window does.
+const scrollsAlone = () => getComputedStyle(document.body).overflowY === 'auto';
+export function scrollPage(to) {
+  const alone = scrollsAlone();
+  const y = to === 'end' ? (alone ? document.body : document.documentElement).scrollHeight : to;
+  window.scrollTo(0, alone ? 0 : y);
+  if (alone) document.body.scrollTop = y;
+}
+// Widening the window into that layout must not leave the window itself scrolled.
+window.matchMedia('(min-width: 75rem)').addEventListener('change', () => scrollsAlone() && window.scrollTo(0, 0));
+
 export function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs)) {

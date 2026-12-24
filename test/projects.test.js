@@ -320,6 +320,7 @@ test('settings validate tokens and never expose them', async (t) => {
     cloudflare: { configured: false, source: null, accountId: null, accountName: null },
     github: { configured: false, source: null, login: null },
     ai: { mode: 'subscription', apiKeySet: false },
+    defaults: { model: 'opus', effort: 'medium' },
   });
 
   env.state.fail.cfVerify = true;
@@ -1100,10 +1101,30 @@ test('the architecture can be reviewed: Claude writes a page and asks which idea
   assert.equal(last.activity.find((step) => step.kind === 'ask').questions[0].question, 'Which idea should we explore?');
 });
 
+test('a new project starts on Opus at medium effort, or on what Settings says', async (t) => {
+  const env = await makeEnv(t);
+  const first = await ready(env, { name: 'First' });
+  assert.equal(first.model, 'opus');
+  assert.equal(first.effort, 'medium');
+
+  assert.throws(() => env.settings.saveDefaults({ model: 'gpt' }), { status: 400 });
+  assert.throws(() => env.settings.saveDefaults({ effort: 'frantic' }), { status: 400 });
+  assert.deepEqual(env.settings.saveDefaults({ model: 'sonnet', effort: 'high' }), { model: 'sonnet', effort: 'high' });
+  const second = await ready(env, { name: 'Second' });
+  assert.equal(second.model, 'sonnet');
+  assert.equal(second.effort, 'high');
+  // A project keeps what it started with, and a model named for one project wins over the default.
+  assert.equal(env.service.detail(first.id).effort, 'medium');
+  assert.equal((await ready(env, { name: 'Third', model: 'haiku' })).model, 'haiku');
+  // An empty default leaves the model to Claude Code.
+  env.settings.saveDefaults({ model: '' });
+  assert.equal((await ready(env, { name: 'Fourth' })).model, null);
+});
+
 test('a project says which model is at work, how hard it thinks and how full the chat is', async (t) => {
   const env = await makeEnv(t);
   const project = await ready(env, { name: 'Metered' });
-  assert.equal(project.effort, 'high');
+  assert.equal(project.effort, 'medium');
   assert.deepEqual(project.context, { model: null, used: null, window: null });
   const turn = async (text) => {
     env.service.prompt(project.id, text);
@@ -1111,8 +1132,8 @@ test('a project says which model is at work, how hard it thinks and how full the
     return env.state.execs.findLast((call) => call.cmd === 'claude').args;
   };
   let args = await turn('One');
-  assert.equal(args[args.indexOf('--effort') + 1], 'high');
-  assert.deepEqual(env.service.detail(project.id).context, { model: 'claude-opus-5-6', used: 30_000, window: 200_000 });
+  assert.equal(args[args.indexOf('--effort') + 1], 'medium');
+  assert.deepEqual(env.service.detail(project.id).context, { model: 'claude-opus-5-5', used: 30_000, window: 200_000 });
   // It fills as the conversation goes on.
   await turn('Two');
   assert.equal(env.service.detail(project.id).context.used, 39_000);

@@ -1,9 +1,10 @@
 import { renderScreen } from '../ansi.js';
 import { api } from '../api.js';
-import { announce, glyph, h, openSheet, setTitle, sheet, swap, toast, view } from '../dom.js';
+import { announce, glyph, h, openSheet, scrollPage, setTitle, sheet, swap, toast, view } from '../dom.js';
 import { markdown } from '../markdown.js';
 import { markSeen, recent } from '../home.js';
 import { nav } from '../nav.js';
+import { composerGrip } from '../panels.js';
 import { chatsSheet, deleteSheet, modelSheet, statusChip, switchSheet, working } from '../sheets.js';
 import { analyticsPanel } from './analytics.js';
 import { architecturePanel } from './architecture.js';
@@ -372,7 +373,7 @@ export async function projectView(id, my) {
     );
     meter.setAttribute('aria-label', `${parts.join(', ')}. Change the model or the effort.`);
   };
-  const dock = h('div', { class: 'dock' }, problem, build, attached, menu, composer, meter);
+  const dock = h('div', { class: 'dock' }, composerGrip(input), problem, build, attached, menu, composer, meter);
 
   let headDrawn = ''; // what the header and the tabs last showed, so they are only redrawn on a change
   let tabsDrawn = '';
@@ -550,9 +551,9 @@ export async function projectView(id, my) {
     dock.hidden = !panel.hidden;
     input.placeholder = placeholder();
     send.disabled = project.status !== 'ready' || (tab === 'live' && !project.liveSession.available);
-    if (tab === 'chat') window.scrollTo(0, document.body.scrollHeight);
+    if (tab === 'chat') scrollPage('end');
     else if (tab === 'live') {
-      window.scrollTo(0, 0);
+      scrollPage(0);
       startButton.hidden = !project.liveSession.available;
       offNote.hidden = project.liveSession.available;
       takeOver.replaceChildren(takeOverCard(project));
@@ -560,7 +561,7 @@ export async function projectView(id, my) {
     } else {
       panel.replaceChildren(h('p', { class: 'empty' }, 'Reading the project…'));
       loadPanel();
-      window.scrollTo(0, 0);
+      scrollPage(0);
     }
     renderHead();
   }
@@ -772,7 +773,7 @@ export async function projectView(id, my) {
     if (fresh) sayChanges();
     drawProblem();
     const drawn = (deployLabel() ?? '') + project.runs.map((entry) => entry.id + entry.status + (entry.activity ?? []).filter((step) => step.kind === 'you').length).join() + (project.queued ?? []).map((entry) => entry.id).join();
-    if (drawn !== shown && tab === 'chat') window.scrollTo(0, document.body.scrollHeight);
+    if (drawn !== shown && tab === 'chat') scrollPage('end');
     shown = drawn;
 
     send.disabled = !ready || (tab === 'live' && !project.liveSession.available);

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, resolve, sep } from 'node:path';
-import { BUILD_PROMPT, BUILD_REQUEST, DEFAULT_EFFORT, EFFORTS, MODELS, REVIEW_FILE, reviewRequest, runClaude, suggestName } from './claude.js';
+import { BUILD_PROMPT, BUILD_REQUEST, EFFORTS, MODELS, REVIEW_FILE, reviewRequest, runClaude, suggestName } from './claude.js';
 import { estimateCost } from './costs.js';
 import * as git from './git.js';
 import { inspectProject } from './inspect.js';
@@ -226,7 +226,7 @@ export class ProjectService {
     this.#keepPreview(project);
     return {
       ...this.#view(project),
-      effort: project.effort ?? DEFAULT_EFFORT,
+      effort: project.effort ?? this.settings.defaults().effort,
       // The model that last answered in this conversation, and how full its memory is.
       context: this.store.context(id),
       dir: this.dir(project),
@@ -324,10 +324,12 @@ export class ProjectService {
     return this.create({ ...input, name });
   }
 
-  create({ name, database = false, idea = '', model = '', dev = true } = {}) {
+  create({ name, database = false, idea = '', model, dev = true } = {}) {
     name = String(name ?? '').trim();
     idea = String(idea ?? '').trim();
-    model = String(model ?? '').trim() || null;
+    // Not said: the model from Settings. Said and empty: whatever Claude Code itself would use.
+    const defaults = this.settings.defaults();
+    model = String(model ?? defaults.model).trim() || null;
     if (!name || name.length > 60) throw new HttpError(400, 'Give the project a name of up to 60 characters');
     if (model && !MODELS.includes(model)) throw new HttpError(400, 'Unknown model');
     if (idea.length > MAX_PROMPT) throw new HttpError(400, 'That idea is too long (20,000 characters at most)');
@@ -341,7 +343,7 @@ export class ProjectService {
       slug = `${base.slug}-${n}`;
       name = base.name === base.slug ? slug : `${base.name} ${n}`;
     }
-    const project = this.store.createProject({ name, slug, phase: idea ? 'plan' : 'build', wantsD1: !!database, model, dev: dev !== false, dir: join(folder, slug) });
+    const project = this.store.createProject({ name, slug, phase: idea ? 'plan' : 'build', wantsD1: !!database, model, effort: defaults.effort, dev: dev !== false, dir: join(folder, slug) });
     this.#background(project.id, async () => {
       if (!(await this.#setup(project))) return;
       // With an idea the project opens in a planning conversation and waits for Build before deploying.
@@ -492,7 +494,7 @@ export class ProjectService {
       // After a rewind the files no longer match what Claude remembers of this conversation.
       const rewound = store.listRuns(id).filter((entry) => entry.id !== run.id && ['prompt', 'plan', 'rewind'].includes(entry.kind)).at(-1)?.kind === 'rewind';
       if (rewound && sessionId) text = `${REWOUND_NOTE}\n\n${text}`;
-      const reply = await runClaude({ exec, cwd: dir, prompt: text, sessionId, apiKey, mode, model: project.model, effort: project.effort ?? DEFAULT_EFFORT, skills: this.skills, onUsage: (usage) => this.#noteUsage(id, usage), signal: stopper.signal, onStep: (step) => steps.push(step), talk: (say) => this.#talks.set(id, { say, steps }), onStart: (start) => Array.isArray(start.slash_commands) && store.setSetting(COMMANDS, JSON.stringify(start.slash_commands.filter((name) => typeof name === 'string' && !name.startsWith('_')).slice(0, 300))) });
+      const reply = await runClaude({ exec, cwd: dir, prompt: text, sessionId, apiKey, mode, model: project.model, effort: project.effort ?? this.settings.defaults().effort, skills: this.skills, onUsage: (usage) => this.#noteUsage(id, usage), signal: stopper.signal, onStep: (step) => steps.push(step), talk: (say) => this.#talks.set(id, { say, steps }), onStart: (start) => Array.isArray(start.slash_commands) && store.setSetting(COMMANDS, JSON.stringify(start.slash_commands.filter((name) => typeof name === 'string' && !name.startsWith('_')).slice(0, 300))) });
       store.updateProject(id, { claude_session_id: reply.sessionId });
       this.health?.heard(null);
       // The last thing Claude says is the reply itself, so it is not repeated as a step.

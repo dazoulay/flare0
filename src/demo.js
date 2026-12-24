@@ -258,7 +258,7 @@ export function createFakes(root, { delayMs = 0, fresh = false } = {}) {
       // It says which model it is and how much it is holding, as the real one does: a little
       // more every turn of a conversation.
       const named = args.includes('--model') ? args[args.indexOf('--model') + 1] : 'opus';
-      const model = { fable: 'claude-fable-5-2', opus: 'claude-opus-5-6', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5' }[named] ?? named;
+      const model = { fable: 'claude-fable-5-2', opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5' }[named] ?? named;
       const held = (state.held[sessionId] = (state.held[sessionId] ?? 21_000) + 9_000);
       const stream = [
         { type: 'system', subtype: 'init', model, session_id: sessionId },

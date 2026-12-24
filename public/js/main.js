@@ -1,5 +1,5 @@
 import { api, onUnauthorized } from './api.js';
-import { focusHeading, h, holdFocus, sheet, toast, view } from './dom.js';
+import { focusHeading, h, holdFocus, scrollPage, sheet, toast, view } from './dom.js';
 import { drawTabs } from './home.js';
 import { nav } from './nav.js';
 import './panels.js';
@@ -39,7 +39,7 @@ async function route() {
   shown = hash;
   const restore = moved || first ? null : holdFocus(view);
   if (sheet.open) sheet.close();
-  window.scrollTo(0, 0);
+  scrollPage(0);
   // Each screen sets its own layout as it draws, so the screen being left keeps its shape until then.
   // The floating tab bar belongs to the two home screens, which draw it themselves.
   if (hash.startsWith('project-') || hash === 'settings') drawTabs(null);

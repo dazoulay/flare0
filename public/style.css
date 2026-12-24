@@ -90,8 +90,8 @@ a { color: var(--accent); }
 
 #view { max-width: 36rem; min-height: 100dvh; margin: 0 auto; padding: var(--top) 1rem calc(1.5rem + var(--bottom)); display: flex; flex-direction: column; gap: 0.75rem; }
 /* Leave room for the floating prompt, and more while the Build button sits above it. */
-#view:has(> .dock:not([hidden])) { padding-bottom: calc(9.75rem + var(--bottom)); }
-#view:has(> .dock > button.big:not([hidden])) { padding-bottom: calc(13.75rem + var(--bottom)); }
+#view:has(> .dock:not([hidden])) { padding-bottom: calc(9.75rem + var(--bottom) + var(--composer, 4.4rem) - 4.4rem); }
+#view:has(> .dock > button.big:not([hidden])) { padding-bottom: calc(13.75rem + var(--bottom) + var(--composer, 4.4rem) - 4.4rem); }
 /* The home screens end above the floating tab bar. */
 #view.home { padding-bottom: calc(7.5rem + var(--bottom)); gap: 0; }
 
@@ -154,6 +154,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
 label.choice { flex-direction: row; align-items: flex-start; gap: 0.7rem; padding: 0.8rem 0.95rem; border-radius: 1rem; background: var(--field); font-weight: 500; }
 label.choice input { margin-top: 0.2rem; accent-color: var(--accent); }
 label.choice small { display: block; color: var(--muted); font-weight: 400; }
+label.choice .chip { margin-left: 0.5rem; vertical-align: 0.05rem; }
 .folder-row { display: flex; gap: 0.5rem; align-items: stretch; }
 .folder-row input { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9rem; }
 .folder-row button { flex: none; }
@@ -210,7 +211,7 @@ button.pick { width: 100%; min-height: 3.4rem; justify-content: space-between; g
 button.pick.current { border-color: var(--accent); }
 
 #toast { position: fixed; left: 1rem; right: 1rem; bottom: calc(1rem + var(--bottom)); z-index: 10; max-width: 34rem; margin: 0 auto; padding: 0.85rem 1.1rem; border-radius: 1.2rem; background: var(--text); color: var(--bg); font-weight: 550; overflow-wrap: anywhere; box-shadow: var(--shadow); }
-#view:has(> .dock:not([hidden])) ~ #toast { bottom: calc(9rem + var(--bottom)); }
+#view:has(> .dock:not([hidden])) ~ #toast { bottom: calc(9rem + var(--bottom) + var(--composer, 4.4rem) - 4.4rem); }
 #view.home ~ #toast { bottom: calc(6.5rem + var(--bottom)); }
 
 /* ---------- Home: Inbox and Projects ---------- */
@@ -301,7 +302,12 @@ a.waiting span { color: var(--accent); }
 .v { margin-right: 0.45rem; padding: 0.05rem 0.4rem; border-radius: 0.5rem; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); font-size: 0.72rem; font-weight: 700; }
 .dock.dropping { outline: 2px dashed var(--accent); outline-offset: -2px; }
 .composer { display: flex; align-items: flex-end; gap: 0.4rem; }
-.composer textarea { flex: 1; min-height: 3rem; max-height: 9rem; padding: 0.75rem 0.4rem; border: 0; background: transparent; resize: none; }
+/* Two lines tall unless the top edge of the bar has been dragged; then as tall as it was left. */
+.composer textarea { flex: 1; height: var(--composer, 4.4rem); min-height: 3rem; max-height: 60dvh; padding: 0.75rem 0.4rem; border: 0; background: transparent; resize: none; }
+.grip.box { display: block; position: absolute; top: -0.35rem; left: 1.8rem; right: 1.8rem; bottom: auto; z-index: 1; width: auto; height: 0.7rem; margin: 0; cursor: row-resize; touch-action: none; }
+.grip.box::after { content: ''; position: absolute; left: calc(50% - 1.25rem); right: auto; top: calc(50% - 1px); bottom: auto; width: 2.5rem; height: 2px; border-radius: 2px; background: var(--accent); opacity: 0; transition: opacity 0.12s; }
+.grip.box:hover::after, .grip.box:focus-visible::after, .grip.box.dragging::after { opacity: 1; }
+.grip.box:focus-visible { outline: none; }
 .composer textarea:focus-visible { outline: none; border-color: transparent; }
 /* The message box has no edge of its own, so the bar around it shows when it has the keyboard. */
 .dock:has(.composer textarea:focus-visible) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow); }
@@ -473,6 +479,7 @@ body.side-collapsed { --side: 3.6rem; }
   body.with-side:not(.side-collapsed) .grip.side { display: block; left: var(--side); }
   body.resizing { cursor: col-resize; user-select: none; -webkit-user-select: none; }
   body.resizing iframe { pointer-events: none; }
+  body.resizing:has(.grip.box.dragging) { cursor: row-resize; }
 }
 
 .turn-links { display: flex; gap: 1rem; margin-top: 0.2rem; }
@@ -482,6 +489,8 @@ button.attach { flex: none; width: 2.6rem; min-height: 2.6rem; padding: 0; borde
 .attached .chip { display: inline-flex; align-items: center; gap: 0.4rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .problem { display: flex; align-items: center; gap: 0.5rem; padding: 0.6rem 0.8rem; border-radius: 1.2rem; background: color-mix(in srgb, var(--bad) 14%, transparent); }
 .problem p { margin: 0; font-size: 0.8rem; overflow-wrap: anywhere; }
+/* Something worth knowing that is not an error. */
+p.notice { margin: 0; padding: 0.75rem 0.95rem; border-radius: 1rem; background: color-mix(in srgb, var(--accent) 13%, transparent); font-size: 0.9rem; }
 pre.code { margin: 0; max-height: 65dvh; padding: 0.8rem; border-radius: 1rem; background: var(--field); font-size: 0.75rem; line-height: 1.5; overflow: auto; white-space: pre; tab-size: 2; }
 pre.code.diff .add { color: var(--ok); }
 pre.code.diff .del { color: var(--bad); }
@@ -500,7 +509,10 @@ button.file { width: 100%; min-height: 2.5rem; justify-content: flex-start; padd
 .preview-pane { display: none; }
 @media (min-width: 75rem) {
   body.with-side #view.split { max-width: var(--chat); margin-left: 0; }
-  body.with-side #view.split ~ .grip.chat { display: block; left: calc(var(--side) + var(--chat)); }
+  /* The conversation scrolls by itself here, so its scrollbar sits beside it, not past the preview. */
+  html:has(body.with-side #view.split) { height: 100%; overflow: hidden; }
+  body.with-side:has(#view.split) { position: relative; box-sizing: border-box; width: calc(var(--side) + var(--chat)); height: 100dvh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  body.with-side #view.split ~ .grip.chat { display: block; left: calc(var(--side) + var(--chat)); width: 0.5rem; margin-left: -0.1rem; }
   body.with-side #view.split .dock { left: calc(var(--side) + 0.75rem); right: auto; width: calc(var(--chat) - 1.5rem); margin: 0; }
   body.with-side #view.split ~ #toast { left: calc(var(--side) + 1rem); right: auto; width: calc(var(--chat) - 2rem); }
   body.with-side #view.split .preview-pane { position: fixed; inset: 0.75rem 0.75rem 0.75rem calc(var(--side) + var(--chat)); display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 1.6rem; background: var(--surface); overflow: hidden; }
@@ -512,7 +524,7 @@ button.file { width: 100%; min-height: 2.5rem; justify-content: flex-start; padd
   .preview-pane iframe[data-size='tablet'] { width: 820px; max-width: 100%; margin: 1rem 0; border: 1px solid var(--line); border-radius: 1.2rem; box-shadow: var(--shadow); }
   .preview-pane .stage:has(iframe[hidden]) { display: none; }
   .preview-pane .which { flex: none; background: var(--field); }
-  .preview-pane .which button { min-height: 1.9rem; padding: 0 0.8rem; gap: 0.4rem; display: inline-flex; align-items: center; }
+  .preview-pane .which button { flex: 0 0 auto; min-height: 1.9rem; padding: 0 0.8rem; gap: 0.4rem; display: inline-flex; align-items: center; }
   .preview-pane .which .v { margin: 0; }
   .preview-pane .bar + .bar { padding-top: 0.5rem; padding-bottom: 0.5rem; }
   .preview-pane .sizes { flex: none; background: var(--field); }

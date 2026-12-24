@@ -1,3 +1,4 @@
+import { DEFAULT_EFFORT, DEFAULT_MODEL, EFFORTS, MODELS } from './claude.js';
 import { Cloudflare } from './cloudflare.js';
 import { GitHub } from './github.js';
 import { Secrets } from './secrets.js';
@@ -79,7 +80,26 @@ export class Settings {
       },
       github: { configured: !!this.#githubSource(), source: this.#githubSource(), login: store.getSetting('github_login') },
       ai: { mode: store.getSetting('ai_mode') ?? 'subscription', apiKeySet: !!this.secrets.get('anthropic_api_key') },
+      defaults: this.defaults(),
     };
+  }
+
+  // The model and the effort a new project starts with. An empty model leaves the choice to Claude Code.
+  defaults() {
+    return { model: this.store.getSetting('default_model') ?? DEFAULT_MODEL, effort: this.store.getSetting('default_effort') ?? DEFAULT_EFFORT };
+  }
+
+  saveDefaults({ model, effort } = {}) {
+    if (model !== undefined) {
+      model = String(model ?? '').trim();
+      if (model && !MODELS.includes(model)) throw new HttpError(400, 'Unknown model');
+      this.store.setSetting('default_model', model);
+    }
+    if (effort !== undefined) {
+      if (!EFFORTS.includes(effort)) throw new HttpError(400, 'Unknown effort');
+      this.store.setSetting('default_effort', effort);
+    }
+    return this.defaults();
   }
 
   async saveCloudflare({ token, accountId, source } = {}) {

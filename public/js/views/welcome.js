@@ -7,10 +7,12 @@ import { pref } from '../format.js';
 import { drawTabs } from '../home.js';
 import { nav } from '../nav.js';
 import { loadMachine, machineForm } from './machine.js';
+import { phoneCard } from './phone.js';
 import { session } from '../session.js';
 
 const CHECK_MS = 1500;
-const STEPS = ['install', 'claude', 'github', 'cloudflare', 'domain', 'machine'];
+// The phone step is there only where flare0 can be reached from a phone at all: in the Mac app.
+const steps = () => ['install', 'claude', 'github', 'cloudflare', 'domain', session.info?.phone ? 'phone' : null, 'machine'].filter(Boolean);
 
 // Pages on other sites. In the Mac app these open in the person's own browser, where they are
 // signed in; flare0's window stays on the welcome.
@@ -50,6 +52,7 @@ function current(status) {
   if (!status.github.connected) return 'github';
   if (!status.cloudflare.connected) return 'cloudflare';
   if (!status.domain.skipped && pref.get('welcome-domain', '') !== 'seen') return 'domain';
+  if (session.info?.phone && pref.get('welcome-phone', '') !== 'seen') return 'phone';
   if (pref.get('welcome-machine', '') !== 'saved') return 'machine';
   return 'done';
 }
@@ -127,6 +130,7 @@ export async function welcomeView(my) {
   };
 
   const frame = (name, title, ...body) => {
+    const STEPS = steps();
     const at = STEPS.indexOf(name);
     return h(
       'div',
@@ -257,6 +261,16 @@ export async function welcomeView(my) {
             ],
       );
     },
+
+    phone: () =>
+      frame(
+        'phone',
+        'Use flare0 on your phone',
+        h('p', { class: 'lead' }, 'Carry on with your apps from anywhere: your phone talks to flare0 on this Mac. This is optional.'),
+        phoneCard(my, { heading: false }),
+        h('button', { class: 'primary big', type: 'button', onclick: () => (pref.set('welcome-phone', 'seen'), draw()) }, 'Continue'),
+        h('p', { class: 'muted center' }, 'You can switch this on, or off, any time in Settings.'),
+      ),
 
     machine: () => {
       if (!machine) {

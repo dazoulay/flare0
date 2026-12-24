@@ -222,6 +222,10 @@ export function createApp({ service, settings, push = null, autostart = null, aw
       if (a === 'commands' && !b && method === 'GET') return service.commands();
       if (a === 'settings') {
         if (method === 'GET' && !b) return settings.summary();
+        if (method === 'PUT' && b === 'defaults' && !c) {
+          settings.saveDefaults(await readJson(req));
+          return settings.summary();
+        }
         if (method === 'PUT' && !c && ['cloudflare', 'github', 'ai'].includes(b)) {
           const body = await readJson(req);
           if (b === 'cloudflare') await settings.saveCloudflare(body);

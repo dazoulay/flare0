@@ -65,3 +65,54 @@ for (const [name, grip] of Object.entries(GRIPS)) {
     describe(handle, grip, current());
   });
 }
+
+// The message box is resized by the top edge of its bar: up for taller, down for shorter. The
+// height is remembered on this device like the panel widths.
+const BOX = { key: 'composer-height', style: '--composer', min: () => 3 * REM, max: () => Math.max(6 * REM, window.innerHeight * 0.5) };
+const boxSaved = Number(pref.get(BOX.key, ''));
+if (boxSaved) apply(BOX, boxSaved);
+
+export function composerGrip(input) {
+  const handle = document.createElement('div');
+  handle.className = 'grip box';
+  handle.tabIndex = 0;
+  handle.setAttribute('role', 'separator');
+  handle.setAttribute('aria-orientation', 'horizontal');
+  handle.setAttribute('aria-label', 'Height of the message box. Arrow keys resize, Enter resets');
+  const say = () => {
+    describe(handle, BOX, input.offsetHeight);
+    handle.setAttribute('aria-valuetext', `${Math.round(input.offsetHeight)} pixels tall`);
+  };
+  const keep = () => pref.set(BOX.key, String(parseFloat(document.body.style.getPropertyValue(BOX.style)) || ''));
+  const reset = () => (apply(BOX, null), pref.set(BOX.key, ''), say());
+
+  handle.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    handle.setPointerCapture(event.pointerId);
+    handle.classList.add('dragging');
+    document.body.classList.add('resizing');
+    const from = { y: event.clientY, height: input.offsetHeight };
+    const move = (moved) => apply(BOX, from.height + from.y - moved.clientY);
+    const done = () => {
+      handle.removeEventListener('pointermove', move);
+      handle.classList.remove('dragging');
+      document.body.classList.remove('resizing');
+      keep();
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', done, { once: true });
+    handle.addEventListener('pointercancel', done, { once: true });
+  });
+  handle.addEventListener('dblclick', reset);
+  handle.addEventListener('focus', say);
+  handle.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') return reset();
+    const step = { ArrowUp: REM, ArrowDown: -REM }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    apply(BOX, input.offsetHeight + step);
+    keep();
+    say();
+  });
+  return handle;
+}

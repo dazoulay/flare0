@@ -54,7 +54,7 @@ flare0 works through three accounts of your own. The welcome takes you through e
 | **GitHub** | Keeping each app's code, in a private repository |
 | **Cloudflare** | Running your apps on the internet |
 
-A domain of your own is optional. One welcome step shows how to buy one on Cloudflare or connect one you already own, and you can skip it. The last step asks where to keep your projects (a `flare0` folder on your Desktop unless you pick another), and whether flare0 should open when your Mac starts and keep it awake while it is plugged in. Both are on unless you untick them, and all three can be changed later in Settings.
+A domain of your own is optional. One welcome step shows how to buy one on Cloudflare or connect one you already own, and you can skip it. The next offers to set up using flare0 from your phone, which you can also leave for later in Settings. The last step asks where to keep your projects (a `flare0` folder on your Desktop unless you pick another), and whether flare0 should open when your Mac starts and keep it awake while it is plugged in. Both are on unless you untick them, and all three can be changed later in Settings.
 
 Sign-ins end by themselves now and then. When one has lapsed, flare0 says so at the top of every screen, with a button that signs you in again the same way the welcome did.
 
@@ -63,11 +63,11 @@ To see flare0 before signing in to anything, press **Look around first** on the 
 ## Features
 
 - **Plan.** Claude interviews you in rounds of short questions. Each shows as a card you answer with a tap, the recommended answer first, or in your own words. Claude writes down what you agree. Press **Build it** whenever you like.
-- **Build.** Watch each step as it happens: what Claude says and which files it reads and changes. Attach pictures, PDFs, documents and short videos to talk about. Type `@` to point Claude at a file of the project, and `%` to bring in another of your projects. Under the message box you always see the model at work, how hard it is set to think, and how full the chat is; tap it to change the first two.
+- **Build.** Watch each step as it happens: what Claude says and which files it reads and changes. Attach pictures, PDFs, documents and short videos to talk about. Type `@` to point Claude at a file of the project, and `%` to bring in another of your projects. Under the message box you always see the model at work, how hard it is set to think, and how full the chat is; tap it to change the first two. New projects start on Opus at medium effort, unless you choose otherwise under **New projects** in Settings. Drag the top edge of the message box to make it taller or shorter; it stays that way.
 - **Preview.** The app runs on your Mac beside the chat, at phone, tablet or full width. If it reports an error, one button hands it to Claude to fix.
 - **Save and rewind.** Every change is saved and pushed to GitHub. Under each reply you can see what changed, or put the code back to that point.
 - **Go live.** One button deploys the app. From then on every change is deployed, and you can give it an address on your own domain.
-- **Phone access.** A switch in Settings shows a code to scan. Add a domain to keep one address for good.
+- **Phone access.** A switch in Settings shows a code to scan. Choose between a temporary address and a permanent one on your own domain.
 - **Good engineering, built in.** flare0 carries [Matt Pocock's skills](https://github.com/mattpocock/skills) and sets every new project up for them, with nothing to answer. Claude keeps a glossary and a record of the decisions that matter, shapes the code into modules that are easy to change, and follows a method when something is broken.
 - **Architecture, security and costs.** A diagram read from the code, a review by Claude of what would make the app easier to change (it asks before changing anything), a set of automatic checks, and the last 30 days of use with an estimate of what it costs.
 - **A good Mac citizen.** Lives in the menu bar when its window is closed, opens when your Mac starts, keeps your projects in a folder you choose, keeps pasted keys in the Keychain, and updates itself.
@@ -82,7 +82,7 @@ To see flare0 before signing in to anything, press **Look around first** on the 
 
 Open **Settings** and switch on **Phone access**. Point your phone's camera at the code and tap the link it shows. A code lets one phone in and stops working after ten minutes; after that the phone stays signed in, and there is a password for typing the address by hand.
 
-The address changes each time flare0 starts. To keep one address for good, open **Keep one address for good** on the same card and pick a name on a domain in your Cloudflare account.
+Under **Address** on the same card you choose between two kinds. A **temporary address** needs no setup and changes each time flare0 starts. A **permanent address** is a name on a domain in your Cloudflare account, like `flare0.yourname.com`, and never changes. A permanent address made a moment ago can take a few minutes to reach every phone: if yours says the site cannot be reached, wait a little and try again.
 
 Your Mac does the work, so it has to be on. While the Mac is plugged in, flare0 keeps it awake, unless you switch that off in Settings. Closing the lid still puts it to sleep.
 

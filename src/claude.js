@@ -41,7 +41,9 @@ ${history || '(none yet)'}`;
 export const MODELS = ['fable', 'opus', 'sonnet', 'haiku'];
 // How hard Claude thinks before it answers, as Claude Code names it.
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-export const DEFAULT_EFFORT = 'high';
+// What a new project starts with, until the owner picks other defaults in Settings.
+export const DEFAULT_MODEL = 'opus';
+export const DEFAULT_EFFORT = 'medium';
 
 // Tools the owner has chosen to allow on top of the standard ones, such as a browser from their own
 // Claude Code setup: FLARE0_TOOLS="mcp__chrome-devtools". Without it Claude is asked for permission

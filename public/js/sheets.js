@@ -4,13 +4,11 @@ import { api } from './api.js';
 import { h, openSheet, sheet, submitting } from './dom.js';
 import { ago } from './format.js';
 
-// The model a new project starts on, unless another is picked.
-const DEFAULT_MODEL = 'opus';
-const MODELS = [['', 'Claude Code default'], ['fable', 'Fable'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']];
+export const MODELS = [['', 'Claude Code default'], ['fable', 'Fable'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']];
 // How hard Claude thinks before it answers.
-const EFFORTS = [['low', 'Low', 'Quickest. For small, plain changes.'], ['medium', 'Medium', 'A balance of speed and care.'], ['high', 'High', 'Careful. The usual choice.'], ['xhigh', 'Extra high', 'Slower, for hard problems.'], ['max', 'Max', 'Slowest and most thorough.']];
+export const EFFORTS = [['low', 'Low', 'Quickest. For small, plain changes.'], ['medium', 'Medium', 'A balance of speed and care. The usual choice.'], ['high', 'High', 'More careful, and slower.'], ['xhigh', 'Extra high', 'Slower, for hard problems.'], ['max', 'Max', 'Slowest and most thorough.']];
 
-// "claude-opus-5-6" as people say it: "Opus 5.6".
+// "claude-opus-5-5" as people say it: "Opus 5.5".
 function modelName(id) {
   const [, family, major, minor] = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)/.exec(id ?? '') ?? [];
   if (!family) return String(id ?? '').replace(/^claude-/, '');
@@ -66,7 +64,7 @@ export async function createSheet() {
         'div',
         { class: 'stack' },
         option('database', 'Add a database', 'A Cloudflare D1 database for this app', false),
-        h('label', {}, 'Model', h('select', { name: 'model' }, MODELS.map(([value, label]) => h('option', { value, selected: value === DEFAULT_MODEL }, label)))),
+        h('label', {}, 'Model', h('select', { name: 'model' }, MODELS.map(([value, label]) => h('option', { value, selected: value === (settings?.defaults?.model ?? 'opus') }, label)))),
       ),
     ),
     h('p', { class: 'muted' }, missing.length ? `Starts right away on this machine. Connect ${missing.join(' and ')} in Settings whenever you want it saved and online.` : 'Starts on this machine, saved to a private GitHub repo. It goes on the internet when you press Deploy.'),

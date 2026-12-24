@@ -321,6 +321,10 @@ test('a lasting phone address is a name on the owner’s domain, made by cloudfl
   assert.match(name, /^flare0-[0-9a-f]{8}$/);
   assert.deepEqual(made, [['tunnel', 'create', name], ['tunnel', 'route', 'dns', name, 'flare0.mine.example']]);
   assert.deepEqual([env.phone.status().lasting, env.phone.status().url, env.phone.status().setup], ['flare0.mine.example', 'https://flare0.mine.example', null]);
+  // For its first minutes it is marked new, so the owner is told a phone may not find it yet.
+  assert.equal(env.phone.status().fresh, true);
+  env.store.setSetting('phone_hostname_at', String(Date.now() - 16 * 60_000));
+  assert.equal(env.phone.status().fresh, false);
   // The tunnel now running is the named one, still leading to the password door.
   const running = env.state.launches.filter((entry) => entry.cmd === 'cloudflared' && entry.args.includes('run')).at(-1);
   assert.deepEqual([running.args.slice(0, 4), running.args.at(-1), running.stopped], [['tunnel', '--no-autoupdate', 'run', '--url'], name, false]);
@@ -337,6 +341,7 @@ test('a lasting phone address is a name on the owner’s domain, made by cloudfl
   // Going back to an address that changes removes the tunnel.
   const back = (await call('DELETE', '/api/phone/address')).data;
   assert.equal(back.lasting, null);
+  assert.equal(back.fresh, false);
   assert.deepEqual(env.state.execs.filter((entry) => entry.cmd === 'cloudflared').at(-1).args, ['tunnel', 'delete', '-f', name]);
   await until(() => env.phone.status().url === 'https://demo-phone.trycloudflare.com', 'the changing address to return');
 });
