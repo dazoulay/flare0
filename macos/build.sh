@@ -36,7 +36,7 @@ fetch() {
   name=$1 url=$2 sum=$3
   mkdir -p "$cache"
   if [ ! -f "$cache/$name" ]; then
-    echo "Downloading $name…" >&2
+    echo "Downloading ${name}…" >&2
     curl -fL --silent --show-error -o "$cache/$name.part" "$url"
     mv "$cache/$name.part" "$cache/$name"
   fi
