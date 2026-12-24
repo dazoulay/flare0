@@ -42,8 +42,6 @@ flare0 is a Mac app for making web apps by talking. You describe what you want, 
 
 flare0 needs a Mac with Apple silicon and macOS 14 or later. The download is about 170 MB. After that it keeps itself up to date.
 
-> The first release is not out yet. Until it is, you can [build the app from source](#build-from-source).
-
 ## What you need
 
 flare0 works through three accounts of your own. The welcome takes you through each one, a single step per screen, and ticks it off by itself when it is done.
