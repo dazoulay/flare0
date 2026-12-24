@@ -1,56 +1,144 @@
-# flare0 terms of use
+# flare0 Terms of Use
 
-Version of 24 December 2026.
+Last updated: 24 December 2026
 
-flare0 is free, open source software that runs on your own computer. These terms say who is responsible for what when you use it. By setting up or using flare0 you agree to them. If you do not agree, do not use flare0.
+PLEASE READ THESE TERMS OF USE CAREFULLY. BY INSTALLING, SETTING UP OR USING FLARE0, YOU AGREE TO BE BOUND BY THEM. IF YOU DO NOT AGREE, DO NOT INSTALL OR USE FLARE0.
 
-"We" and "us" mean the authors and contributors of flare0.
+## 1. Definitions
 
-## 1. What flare0 is, and is not
+In these Terms of Use (the "Terms"):
 
-flare0 is a tool. It runs on your Mac and works through accounts that belong to you: your Claude account with Anthropic, your GitHub account and your Cloudflare account. Everything you make with it is made through those accounts, is kept there and runs there.
+- "Software" means the flare0 application, in every form in which it is distributed, together with its updates and documentation.
+- "we", "us" and "our" mean the authors and maintainers of the Software.
+- "flare0 Parties" means the authors and maintainers of the Software, its contributors, and their respective affiliates, officers, employees and agents.
+- "you" and "your" mean the individual using the Software and any organisation on whose behalf it is used.
+- "Third-Party Services" means products and services that are not provided by us and that the Software works with or that Your Content uses, including those of Anthropic, PBC ("Anthropic"), GitHub, Inc. ("GitHub") and Cloudflare, Inc. ("Cloudflare").
+- "Your Accounts" means the accounts you hold with providers of Third-Party Services.
+- "Your Content" means your instructions and other input, and every application, website, source code, file, deployment and other output that is created, changed, stored, published or operated with the Software or through Your Accounts.
 
-We do not run a service for you. We do not host, receive, see, review, approve or control what you make, and we cannot change it or take it down.
+## 2. Acceptance and eligibility
 
-## 2. You are responsible for what you make
+**2.1** These Terms are a binding agreement between you and us. You accept them by ticking the box that says you agree, or by installing, setting up or using the Software.
 
-You alone are responsible for:
+**2.2** You represent that you are of legal age to enter into a binding agreement and that, if you use the Software on behalf of an organisation, you have authority to bind that organisation to these Terms.
 
-- what you ask for, and every app, page and piece of code that is made, changed or published with flare0 through your accounts;
-- following the law that applies to you and to the people who use what you make, including the law on privacy, consumer protection and other people's rights;
-- following the terms and usage policies of Anthropic, GitHub and Cloudflare, and of any other service your apps use;
-- any charges on those accounts;
-- the people who use your apps, and their data;
-- checking what was built before you rely on it. Code written by AI can be wrong, incomplete or insecure, and flare0 does not check it for you.
+## 3. Licence
 
-## 3. What you may not do with it
+**3.1** The source code of the Software is licensed to you under the MIT License, a copy of which is distributed with the Software. Nothing in these Terms limits the rights that licence grants you in the source code.
 
-Do not use flare0 to make, publish or run anything that:
+**3.2** These Terms govern your use of the Software as we distribute it. Software components supplied by others are licensed to you by their respective owners under their own terms.
 
-- is unlawful where you are or where it is used;
-- deceives or defrauds people, such as phishing pages, fake shops, or pretending to be a person, company or public body;
-- is or delivers malware, or is meant to break into, damage or overload systems or accounts that are not yours;
-- harasses, threatens, exploits or endangers people, or sexualises minors;
-- infringes someone else's copyright, trade mark or other rights;
-- collects or uses people's personal data without their knowledge or without a lawful reason.
+## 4. Nature of the Software
 
-## 4. No warranty
+**4.1** The Software is a tool that runs on your own computer and acts on your instructions through Your Accounts. We do not provide hosting, artificial intelligence, source code storage or any other online service to you.
 
-flare0 is provided "as is" and "as available", without warranty of any kind, as its licence (the MIT License) also says. We do not promise that it will work, be free of errors or be secure, or that anything made with it will be fit for any purpose.
+**4.2** We do not host, receive, store, monitor, review, moderate or control Your Content, and we have no ability to alter it, suspend it or take it down.
 
-## 5. Our liability
+## 5. Third-Party Services
 
-To the fullest extent the law allows, we are not liable for any loss or damage of any kind that comes from flare0, from your use of it, or from anything made, published or run with it. That includes lost data, lost money or profits, charges from other services, and claims made by other people.
+**5.1** The Software depends on Third-Party Services. Your use of each Third-Party Service is governed solely by your agreement with its provider, including its terms of service, acceptable use policy, usage policy, privacy policy and pricing. You are responsible for reading and complying with them.
 
-Some laws do not allow some of these limits. Where that is so, our liability is limited as far as the law allows.
+**5.2** The Software is an independent project. It is not affiliated with, sponsored by or endorsed by Anthropic, GitHub, Cloudflare or any other provider of Third-Party Services.
 
-## 6. You stand behind what you do with it
+**5.3** We are not responsible for any Third-Party Service, including its availability, performance, security, accuracy or pricing, any change to it or withdrawal of it, or any suspension or termination of Your Accounts.
 
-If anyone brings a claim, complaint or demand against us because of something you made, published or did with flare0, or because you broke these terms, the law or another person's rights, you agree to indemnify us: to defend us, and to pay the losses, damages and costs that result, including reasonable legal fees.
+## 6. Fees and charges
 
-## 7. Other things
+**6.1** We make the Software available free of charge.
 
-- The source code of flare0 is licensed under the MIT License and stays so. These terms apply to your use of the flare0 app as we distribute it.
-- flare0 is an independent project. It is not affiliated with or endorsed by Anthropic, GitHub or Cloudflare.
-- Terms that come with a later version of flare0 apply from when you start using that version.
-- If a part of these terms cannot be enforced, the rest still applies.
+**6.2** Third-Party Services are not free of charge in all cases. Using the Software, and operating Your Content, may cause you to incur fees and charges from providers of Third-Party Services, which may include:
+
+- subscription fees and usage-based charges for artificial intelligence models, including charges for usage beyond the allowance of a plan and charges billed to an API key;
+- charges for computing, requests, storage, databases, data transfer and other resources used by applications you deploy, including charges caused by the people and automated traffic that reach those applications;
+- fees for domain names, paid plans and add-on products.
+
+**6.3** Such fees and charges may accrue automatically, may continue for as long as Your Content remains deployed, and may vary with usage that you do not control.
+
+**6.4** You are solely responsible for all fees, charges and taxes incurred through Your Accounts, whether or not they result from an action taken by the Software, from output generated by an artificial intelligence model, or from an error or defect in the Software or in Your Content. You pay them directly to the provider concerned, under your agreement with that provider.
+
+**6.5** We do not bill, collect, process, hold or receive any part of those fees and charges, and we are not a reseller, agent or intermediary of any provider of Third-Party Services. We will not pay, reimburse or refund them.
+
+**6.6** Any estimate of usage or cost shown by the Software is provided for convenience only and may be incomplete or inaccurate. The amounts you owe are determined solely by the provider concerned. You are responsible for monitoring your usage and for setting any spending limits or alerts that the provider offers.
+
+## 7. Your Content and your responsibilities
+
+**7.1** As between you and us, Your Content is yours. We claim no ownership of it.
+
+**7.2** You are solely responsible for Your Content and for everything done with the Software through Your Accounts, including:
+
+- its legality, accuracy, safety, security and fitness for the purpose you put it to;
+- compliance with all laws and regulations that apply to you, to Your Content and to the people who use it, including those concerning privacy, data protection, consumer protection, intellectual property and export control;
+- the people who use Your Content, any personal data you collect from them, and any notices, consents and terms you are required to give them;
+- the security of your computer, of Your Accounts and of any means of remote access to the Software that you enable;
+- keeping your own backups.
+
+## 8. Artificial intelligence output
+
+**8.1** The Software uses artificial intelligence models provided by a Third-Party Service to generate plans, source code and other output. That output may be inaccurate, incomplete, insecure or unsuitable for your purpose, and it may resemble material that belongs to others.
+
+**8.2** The Software does not verify that output. You are responsible for reviewing and testing it before you rely on it, publish it or make it available to others. Nothing produced by the Software is legal, financial, security or other professional advice.
+
+## 9. Acceptable use
+
+You must not use the Software to create, publish, operate or distribute anything that:
+
+- violates any applicable law or regulation;
+- is fraudulent or deceptive, including phishing, counterfeit storefronts, and impersonation of any person, business or public body;
+- contains or distributes malicious code, or is intended to gain unauthorised access to, disrupt, damage or overload any system, network, account or data;
+- harasses, threatens, exploits or endangers any person, or sexualises minors;
+- infringes or misappropriates the intellectual property, privacy, publicity or other rights of any person;
+- collects, uses or discloses personal data unlawfully or without the knowledge of the people concerned;
+- violates the terms or policies of a provider of Third-Party Services.
+
+## 10. Updates and changes to the Software
+
+We may change, update or discontinue the Software, or any part of it, at any time and without notice. We have no obligation to provide maintenance, support, updates or security fixes.
+
+## 11. Disclaimer of warranties
+
+TO THE FULLEST EXTENT PERMITTED BY APPLICABLE LAW, THE SOFTWARE IS PROVIDED "AS IS" AND "AS AVAILABLE", WITH ALL FAULTS AND WITHOUT WARRANTY OF ANY KIND. THE FLARE0 PARTIES DISCLAIM ALL WARRANTIES, WHETHER EXPRESS, IMPLIED OR STATUTORY, INCLUDING ANY IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. THE FLARE0 PARTIES DO NOT WARRANT THAT THE SOFTWARE OR ANYTHING CREATED WITH IT WILL BE UNINTERRUPTED, SECURE, ACCURATE OR FREE OF ERRORS OR HARMFUL COMPONENTS, OR THAT IT WILL MEET YOUR REQUIREMENTS.
+
+## 12. Limitation of liability
+
+**12.1** TO THE FULLEST EXTENT PERMITTED BY APPLICABLE LAW, THE FLARE0 PARTIES WILL NOT BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, EXEMPLARY OR PUNITIVE DAMAGES, OR FOR ANY LOSS OF PROFITS, REVENUE, DATA, GOODWILL OR BUSINESS, OR FOR ANY FEES OR CHARGES OF THIRD-PARTY SERVICES, ARISING OUT OF OR RELATING TO THE SOFTWARE, YOUR CONTENT OR THESE TERMS, WHATEVER THE LEGAL THEORY AND EVEN IF ADVISED THAT SUCH DAMAGES ARE POSSIBLE.
+
+**12.2** TO THE FULLEST EXTENT PERMITTED BY APPLICABLE LAW, THE TOTAL LIABILITY OF THE FLARE0 PARTIES FOR ALL CLAIMS ARISING OUT OF OR RELATING TO THE SOFTWARE, YOUR CONTENT OR THESE TERMS WILL NOT EXCEED THE GREATER OF (A) THE AMOUNT YOU PAID US FOR THE SOFTWARE IN THE TWELVE MONTHS BEFORE THE CLAIM AROSE AND (B) FIFTY UNITED STATES DOLLARS (US$50).
+
+**12.3** Some jurisdictions do not allow certain warranties to be excluded or certain liability to be limited. In those jurisdictions, sections 11 and 12 apply only to the extent the law permits, and nothing in these Terms removes rights you have as a consumer that cannot lawfully be waived.
+
+## 13. Indemnification
+
+You agree to defend, indemnify and hold harmless the flare0 Parties from and against all claims, demands, actions, liabilities, damages, losses, fines, costs and expenses, including reasonable legal fees, arising out of or relating to:
+
+- Your Content, including any claim made by a person who uses it or is affected by it;
+- your use of the Software or of Third-Party Services, including any fees and charges incurred through Your Accounts;
+- your breach of these Terms, or of your agreement with a provider of Third-Party Services;
+- your violation of any law or of the rights of any person.
+
+## 14. Term and termination
+
+**14.1** These Terms apply for as long as you use the Software. You may end them at any time by ceasing to use the Software and removing it from your computer.
+
+**14.2** Your right to use the Software under these Terms ends automatically if you breach them.
+
+**14.3** Sections 5 to 8, 11 to 13 and 16 survive the end of these Terms. Ending these Terms does not remove Your Content from Your Accounts or stop charges from accruing there. That is for you to do with the provider concerned.
+
+## 15. Changes to these Terms
+
+We may revise these Terms. The revised Terms are distributed with the Software, and the Software will ask you to accept them when they change. If you do not agree to the revised Terms, you must stop using the Software.
+
+## 16. General
+
+**16.1** These Terms are the entire agreement between you and us concerning your use of the Software as we distribute it, and they replace any earlier understanding on that subject.
+
+**16.2** If any provision of these Terms is held to be unenforceable, it will be enforced to the greatest extent permitted, and the remaining provisions will stay in full force.
+
+**16.3** Our failure to enforce a provision of these Terms is not a waiver of it.
+
+**16.4** You may not assign these Terms without our consent. We may assign them to any successor to the Software.
+
+**16.5** The flare0 Parties other than us are intended beneficiaries of sections 11 to 13 and may rely on them.
+
+## 17. Contact
+
+Questions about these Terms can be raised at [github.com/dazoulay/flare0/issues](https://github.com/dazoulay/flare0/issues).

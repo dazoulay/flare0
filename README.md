@@ -31,7 +31,7 @@
 
 flare0 is a Mac app for making web apps by talking. You describe what you want, Claude plans it with you and builds it, and you watch the app run beside the conversation. When you are ready, one button puts it on the internet as a Cloudflare Worker. You never open a terminal.
 
-- **Yours end to end.** Code lives in your private GitHub repositories, apps run on your Cloudflare account, and Claude runs on your own Claude plan. You pay Cloudflare, GitHub and Anthropic directly; flare0 adds no markup and has no service of its own.
+- **Yours end to end.** Code lives in your private GitHub repositories, apps run on your Cloudflare account, and Claude runs on your own Claude plan. flare0 itself is free. Anything those services charge for (your Claude plan or extra usage, and Cloudflare products your apps use beyond its free allowances) you pay to them directly; flare0 adds no markup, takes no cut and has no service of its own.
 - **Nothing else to install.** Everything flare0 needs is inside the app, apart from Claude Code, which the app fetches from Anthropic the first time it opens.
 - **Carry on from your phone.** Flip one switch, scan a code, and keep building from anywhere while the work runs on your Mac.
 
@@ -175,4 +175,4 @@ The Mac app ships with [Node.js](https://nodejs.org), [git](https://git-scm.com)
 
 ## License and terms
 
-The code is under the [MIT License](LICENSE). Using the app is subject to the [terms of use](TERMS.md), which the welcome asks you to agree to: what you make with flare0 is yours and your responsibility, it must not be used to harm or deceive people, and it comes with no warranty.
+The code is under the [MIT License](LICENSE). Using the app is subject to the [terms of use](TERMS.md), which the welcome asks you to agree to: what you make with flare0 is yours and your responsibility, it must not be used to harm or deceive people, any charges from Anthropic, Cloudflare or GitHub are yours to pay, and it comes with no warranty.

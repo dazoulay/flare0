@@ -4,8 +4,9 @@ import { HttpError, exec as realExec, launch as realLaunch } from './util.js';
 // so the welcome fetches it from its maker.
 const INSTALL = 'set -o pipefail; curl -fsSL https://claude.ai/install.sh | bash';
 const CLAUDE_CHECK_MS = 8_000;
-// The version of TERMS.md this copy asks the owner to agree to: its date.
-const TERMS_VERSION = '2026-12-24';
+// Which revision of TERMS.md this copy asks the owner to agree to. Raise it whenever the terms
+// change, and the owner is asked again.
+const TERMS_VERSION = '2';
 const DOMAIN_CHECK_MS = 10_000;
 
 const SIGN_INS = {
@@ -33,7 +34,12 @@ export class Welcome {
 
   // Until the welcome has been finished once, and the terms of use agreed to, no project can be made.
   needed() {
-    return this.store.getSetting('welcome_done') !== '1' || this.store.getSetting('terms_accepted') == null;
+    return this.store.getSetting('welcome_done') !== '1' || this.#agreed() !== TERMS_VERSION;
+  }
+
+  // The revision of the terms of use the owner agreed to, if any. It is kept as "revision when".
+  #agreed() {
+    return this.store.getSetting('terms_accepted')?.split(' ')[0] ?? null;
   }
 
   // Whether Claude Code is on this Mac and signed in. Asking starts a program, so the answer is
@@ -75,7 +81,9 @@ export class Welcome {
     return {
       needed: this.needed(),
       // Whether the owner has agreed to the terms of use, which setting up starts with.
-      terms: this.store.getSetting('terms_accepted') != null,
+      terms: this.#agreed() === TERMS_VERSION,
+      // An earlier revision was agreed to, and the terms have changed since.
+      termsChanged: this.#agreed() !== null && this.#agreed() !== TERMS_VERSION,
       // Set up before the terms came with flare0: only the agreement is still to do.
       returning: this.store.getSetting('welcome_done') === '1',
       claude: {
@@ -198,7 +206,7 @@ export class Welcome {
 
   // Kept with the version agreed to and when, so it can be shown if it is ever asked.
   acceptTerms() {
-    if (this.store.getSetting('terms_accepted') == null) this.store.setSetting('terms_accepted', `${TERMS_VERSION} ${new Date().toISOString()}`);
+    if (this.#agreed() !== TERMS_VERSION) this.store.setSetting('terms_accepted', `${TERMS_VERSION} ${new Date().toISOString()}`);
   }
 
   skipDomain() {

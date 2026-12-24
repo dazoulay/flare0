@@ -162,7 +162,7 @@ export async function welcomeView(my) {
       draw();
     });
     return [
-      h('label', { class: 'choice' }, box, h('span', {}, 'I agree to the terms of use', h('small', {}, 'In short: what you make with flare0 is yours and is your responsibility, it must not be used to harm or deceive people, and it comes with no warranty.'))),
+      h('label', { class: 'choice' }, box, h('span', {}, 'I agree to the terms of use', h('small', {}, 'In short: what you make with flare0 is yours and is your responsibility, and it must not be used to harm or deceive people. flare0 is free, but Claude, Cloudflare and GitHub may charge you for what you use, and you pay them directly. flare0 comes with no warranty.'))),
       h('p', { class: 'muted' }, h('button', { class: 'linkish', type: 'button', onclick: termsSheet }, 'Read the terms of use')),
       start,
     ];
@@ -174,7 +174,7 @@ export async function welcomeView(my) {
         ? frame(
             'intro',
             h('span', { class: 'brand' }, h('img', { src: '/icon.svg', alt: '' }), 'One thing before you carry on'),
-            h('p', { class: 'lead' }, 'flare0 now comes with terms of use. Please read them and agree, and you are back where you were. Nothing of yours has changed.'),
+            h('p', { class: 'lead' }, status.termsChanged ? 'The terms of use have changed.' : 'flare0 now comes with terms of use.', ' Please read them and agree, and you are back where you were. Nothing of yours has changed.'),
             agreement('Carry on'),
           )
         : frame(
