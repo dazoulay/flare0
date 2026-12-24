@@ -1013,15 +1013,27 @@ test('mentioning another project tells Claude where its files are', async (t) =>
   const env = await makeEnv(t);
   const other = await ready(env, { name: 'Recipe Box' });
   const project = await ready(env, { name: 'Meal Planner' });
-  env.service.prompt(project.id, `Use the same colours as @${other.slug} please, not @nobody or @${project.slug}`);
+  env.service.prompt(project.id, `Use the same colours as %${other.slug} please, not %nobody or %${project.slug}, and not @${other.slug}`);
   await env.service.idle();
   const sent = env.state.execs.findLast((call) => call.cmd === 'claude').input;
-  assert.ok(sent.includes(`@${other.slug} is "Recipe Box". Its files are in ${env.service.dir(other)}`));
+  assert.ok(sent.includes(`%${other.slug} is "Recipe Box". Its files are in ${env.service.dir(other)}`));
+  // An at sign no longer names a project: it points at a file of this one.
+  assert.ok(!sent.includes('points at'));
   assert.ok(!sent.includes(env.service.dir(project) + '.'));
   assert.match(sent, /Never change anything outside this project/);
   // What is shown in the conversation is only what was typed.
   assert.ok(!env.service.detail(project.id).runs.findLast((run) => run.kind === 'prompt').prompt.includes('Its files are in'));
   assert.ok(Array.isArray(env.service.commands()) && env.service.commands().length > 0);
+});
+
+test('an at sign points Claude at a file of this project, and nothing outside it', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Pointer' });
+  env.service.prompt(project.id, 'Why is @src/index.js so long? Compare it with @public/index.html. Ignore @missing.js, @../outside.txt, @.git/config and me@example.com');
+  await env.service.idle();
+  const sent = env.state.execs.findLast((call) => call.cmd === 'claude').input;
+  assert.match(sent, /points at files of this project\. Read them before answering:\n- src\/index\.js\n- public\/index\.html$/);
+  assert.ok(!env.service.detail(project.id).runs.findLast((run) => run.kind === 'prompt').prompt.includes('points at'));
 });
 
 test('the model a project uses can be changed, and the next message runs on it', async (t) => {

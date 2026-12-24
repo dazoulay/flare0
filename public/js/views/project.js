@@ -188,7 +188,7 @@ export async function projectView(id, my) {
   // Focusable, so it can be scrolled and read with the keyboard alone.
   const terminal = h('div', { class: 'term', role: 'region', 'aria-label': 'Live session screen', tabindex: '0' }, history, screen);
   const input = h('textarea', { name: 'prompt', rows: 2, 'aria-label': 'Message to Claude', 'aria-autocomplete': 'list', 'aria-controls': 'suggestions', 'aria-describedby': 'prompt-hint' });
-  const hint = h('span', { id: 'prompt-hint', class: 'sr' }, 'Type a slash for commands, or an at sign to mention another project.');
+  const hint = h('span', { id: 'prompt-hint', class: 'sr' }, 'Type a slash for commands, an at sign to point at a file of this project, or a percent sign to mention another project.');
   const send = h('button', { class: 'primary', type: 'submit', disabled: true }, 'Send');
   // Files to show Claude with the next prompt: chosen with the button, dropped on the page or pasted.
   let files = [];
@@ -241,13 +241,15 @@ export async function projectView(id, my) {
     if (tab !== 'chat') showTab('chat');
     addFiles([...event.dataTransfer.files]);
   };
-  // Typing "/" at the start of a message offers Claude's slash commands, and "@" anywhere offers
-  // the other projects, to point Claude at one of them. Arrows and Enter pick, as does a tap.
+  // Typing "/" at the start of a message offers Claude's slash commands, "@" anywhere offers this
+  // project's files, and "%" the other projects, to point Claude at one. Arrows and Enter pick, as
+  // does a tap.
   const menu = h('ul', { id: 'suggestions', class: 'suggest', role: 'listbox', 'aria-label': 'Suggestions', hidden: true });
   let offered = []; // [{ label, hint, insert }]
   let chosen = 0;
   let token = ''; // the part being typed that a pick replaces
   let commands = null;
+  let fileList = null; // this project's files, while they are being offered
   // Commands a terminal answers with a screen of its own are answered here by flare0's.
   const NATIVE = {
     model: () => modelSheet(project, (label) => (toast(`Model: ${label}`), refresh().catch(() => {}))),
@@ -262,7 +264,8 @@ export async function projectView(id, my) {
     NATIVE[name]();
     return true;
   };
-  const closeMenu = () => ((menu.hidden = true), (offered = []), input.removeAttribute('aria-activedescendant'));
+  // The list of files is asked for again the next time it is wanted, since Claude adds and removes them.
+  const closeMenu = () => ((menu.hidden = true), (offered = []), (fileList = null), input.removeAttribute('aria-activedescendant'));
   const pick = (option) => {
     if (native(option.insert)) return;
     const caret = input.selectionStart;
@@ -296,18 +299,24 @@ export async function projectView(id, my) {
   async function suggest() {
     const before = input.value.slice(0, input.selectionStart);
     const slash = tab === 'chat' && before.match(/^\/([\w:-]*)$/);
-    const at = tab === 'chat' && before.match(/(?:^|\s)(@[\w-]*)$/);
-    if (!slash && !at) return closeMenu();
+    const at = tab === 'chat' && before.match(/(?:^|\s)(@[\w.\/-]*)$/);
+    const other = tab === 'chat' && before.match(/(?:^|\s)(%[\w-]*)$/);
+    if (!slash && !at && !other) return closeMenu();
     let next;
     if (slash) {
       commands ??= api('GET', '/commands').catch(() => []);
       const names = await commands;
       next = ranked([...new Set(['model', 'clear', ...names])], slash[1], (name) => [name, name.split(':').at(-1)]).map((name) => ({ label: `/${name}`, insert: `/${name} ` }));
       token = slash[0];
+    } else if (at) {
+      fileList ??= api('GET', `/projects/${id}/files`).catch(() => []);
+      // A file is found by its name as well as by the folders it is in.
+      next = ranked(await fileList, at[1].slice(1), (path) => [path, path.split('/').at(-1)]).map((path) => ({ label: path.split('/').at(-1), hint: path, insert: `@${path} ` }));
+      token = at[1];
     } else {
       recent.projects ??= await api('GET', '/projects?sort=recent').catch(() => []);
-      next = ranked(recent.projects.filter((other) => other.id !== id && other.status === 'ready'), at[1].slice(1), (other) => [other.name, other.slug, ...other.name.split(/\s+/)]).map((other) => ({ label: other.name, hint: `@${other.slug}`, insert: `@${other.slug} ` }));
-      token = at[1];
+      next = ranked(recent.projects.filter((entry) => entry.id !== id && entry.status === 'ready'), other[1].slice(1), (entry) => [entry.name, entry.slug, ...entry.name.split(/\s+/)]).map((entry) => ({ label: entry.name, hint: `%${entry.slug}`, insert: `%${entry.slug} ` }));
+      token = other[1];
     }
     // The answer may arrive after more was typed; only the latest look is shown.
     if (before !== input.value.slice(0, input.selectionStart)) return;

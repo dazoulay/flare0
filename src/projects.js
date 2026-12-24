@@ -253,14 +253,24 @@ export class ProjectService {
     return DEFAULT_COMMANDS;
   }
 
-  // "@other-project" in a prompt points Claude at another of the owner's projects: where its files
-  // are, to read and learn from but not to change.
+  // Two ways to point at something in a prompt. "@src/index.js" is a file of this project, for
+  // Claude to read before it answers. "%other-project" is another of the owner's projects: where
+  // its files are, to read and learn from but not to change.
   #mentions(id, text) {
-    const named = new Set([...text.matchAll(/(?:^|\s)@([a-z0-9][a-z0-9-]*)/g)].map((match) => match[1]));
+    const dir = this.dir(this.store.getProject(id));
+    const inside = (path) => {
+      const file = resolve(dir, path);
+      return file.startsWith(dir + sep) && !path.split('/').includes('.git') && statSync(file, { throwIfNoEntry: false })?.isFile();
+    };
+    // A path at the end of a sentence is followed by its full stop, which is not part of it.
+    const paths = [...text.matchAll(/(?:^|\s)@([\w.\/-]*\w)/g)].map((match) => match[1]);
+    const files = [...new Set(paths)].filter(inside).slice(0, 20);
+    if (files.length) text = `${text}\n\nThis message points at ${files.length === 1 ? 'a file' : 'files'} of this project. Read ${files.length === 1 ? 'it' : 'them'} before answering:\n${files.map((path) => `- ${path}`).join('\n')}`;
+    const named = new Set([...text.matchAll(/(?:^|\s)%([a-z0-9][a-z0-9-]*)/g)].map((match) => match[1]));
     if (!named.size) return text;
     const others = this.store.listProjects().filter((project) => project.id !== id && named.has(project.slug) && project.status === 'ready');
     if (!others.length) return text;
-    const lines = others.map((project) => `- @${project.slug} is "${project.name}". Its files are in ${this.dir(project)}${project.url ? `, and it is live at ${project.url}` : ''}.`);
+    const lines = others.map((project) => `- %${project.slug} is "${project.name}". Its files are in ${this.dir(project)}${project.url ? `, and it is live at ${project.url}` : ''}.`);
     return `${text}\n\nThis message mentions ${others.length === 1 ? 'another of my projects' : 'other projects of mine'}. Read ${others.length === 1 ? 'its' : 'their'} files with Read, Glob and Grep to answer or to borrow from; CONTEXT.md and docs/ there explain ${others.length === 1 ? 'it' : 'them'}, where they exist. Never change anything outside this project.\n${lines.join('\n')}`;
   }
 
