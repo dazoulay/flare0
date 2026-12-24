@@ -23,7 +23,10 @@
 </p>
 
 <p align="center">
-  <img src="site/public/screens/welcome.png" width="760" alt="The flare0 window on its first welcome screen">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screens/build-dark.webp">
+    <img src="docs/screens/build.webp" width="860" alt="The flare0 window: a chat with Claude on the left, and the recipe app it built running in the preview on the right">
+  </picture>
 </p>
 
 flare0 is a Mac app for making web apps by talking. You describe what you want, Claude plans it with you and builds it, and you watch the app run beside the conversation. When you are ready, one button puts it on the internet as a Cloudflare Worker. You never open a terminal.
@@ -71,9 +74,15 @@ To see flare0 before signing in to anything, press **Look around first** on the 
 - **A good Mac citizen.** Lives in the menu bar when its window is closed, opens when your Mac starts, keeps your projects in a folder you choose, keeps pasted keys in the Keychain, and updates itself.
 
 <p align="center">
-  <img src="site/public/screens/plan.png" width="300" alt="Planning an app with Claude, at phone width">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screens/plan-dark.webp">
+    <img src="docs/screens/plan.webp" width="300" alt="Planning an app at phone width: Claude asks a question as a card to answer with a tap">
+  </picture>
   &nbsp;&nbsp;
-  <img src="site/public/screens/phone.png" width="300" alt="The phone access card with its code to scan">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screens/phone-dark.webp">
+    <img src="docs/screens/phone.webp" width="300" alt="The phone access card: a code to scan, and a choice between a temporary and a permanent address">
+  </picture>
 </p>
 
 ## Use it from your phone
