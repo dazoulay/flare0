@@ -40,7 +40,7 @@ flare0 is a Mac app for making web apps by talking. You describe what you want, 
 2. Open the downloaded file and drag flare0 into Applications.
 3. Open flare0 and follow the welcome.
 
-flare0 needs a Mac with Apple silicon and macOS 14 or later. The download is about 170 MB. After that it keeps itself up to date.
+flare0 needs a Mac with Apple silicon and macOS 14 or later. The download is about 190 MB. After that it keeps itself up to date.
 
 ## What you need
 
