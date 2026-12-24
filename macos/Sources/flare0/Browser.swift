@@ -92,9 +92,19 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDeleg
     // With FLARE0_INSPECT=1, also say what the page drew, so a run from a terminal shows the
     // interface came up without anyone looking at the window.
     guard webView.isInspectable else { return }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-      webView.evaluateJavaScript("document.body.innerText.replace(/\\s+/g, ' ').slice(0, 160)") { text, _ in
-        print("The page reads: \(text as? String ?? "(nothing)")")
+    readPage(looksLeft: 40, last: "")
+  }
+
+  // The interface draws itself in steps after the page arrives, so keep looking for a while
+  // and say what it reads each time that changes.
+  private func readPage(looksLeft: Int, last: String) {
+    guard looksLeft > 0 else { return }
+    let drawn = "document.querySelector('#view')?.innerText.trim() ? document.body.innerText.replace(/\\s+/g, ' ').slice(0, 160) : ''"
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+      self?.webView.evaluateJavaScript(drawn) { text, _ in
+        let text = text as? String ?? ""
+        if !text.isEmpty && text != last { print("The page reads: \(text)") }
+        self?.readPage(looksLeft: looksLeft - 1, last: text.isEmpty ? last : text)
       }
     }
   }
