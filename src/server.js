@@ -91,7 +91,7 @@ function sessionStore(store, password, KEY = 'web_sessions') {
 
 // `welcome`, `phone` and `lookAround` exist only in the Mac app. `back` is set in a "look around"
 // copy: the address of the real flare0 it was started from.
-export function createApp({ service, settings, push = null, autostart = null, awake = null, folder = null, store = null, password = null, username = null, openNetwork = false, openTunnel = false, publicDir, welcome = null, phone = null, lookAround = null, back = null }) {
+export function createApp({ service, settings, push = null, autostart = null, awake = null, folder = null, health = null, store = null, password = null, username = null, openNetwork = false, openTunnel = false, publicDir, welcome = null, phone = null, lookAround = null, back = null }) {
   const root = resolve(publicDir);
   // A way in, and who it lets through. The first is the one flare0 was started with. The Mac app
   // can open a second for phones (see `door` below), which always asks for a password and cannot
@@ -200,6 +200,12 @@ export function createApp({ service, settings, push = null, autostart = null, aw
         if (method === 'GET') return autostart.status();
         if (method === 'PUT') return autostart.set((await readJson(req)).on === true);
       }
+      // Whether the sign-ins to Claude, GitHub and Cloudflare still hold, and where one that has
+      // lapsed can be done again: right here in the Mac app's own window, in Settings on the
+      // command line, and from a phone only by going to the Mac.
+      if (a === 'health' && health && !b && method === 'GET') {
+        return { ...(await health.check({ fresh: url.searchParams.has('fresh') })), signIn: !mac ? 'mac' : welcome ? 'here' : 'settings' };
+      }
       // Whether the Mac is kept awake while flare0 runs.
       if (a === 'awake' && awake && mac && !b) {
         if (method === 'GET') return awake.status();
@@ -222,6 +228,7 @@ export function createApp({ service, settings, push = null, autostart = null, aw
           else if (b === 'github') await settings.saveGithub(body);
           else await settings.saveAi(body);
           if (b !== 'ai') service.syncPending();
+          health?.reset();
           return settings.summary();
         }
       }

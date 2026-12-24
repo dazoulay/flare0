@@ -2,6 +2,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Store } from './db.js';
 import { ProjectService } from './projects.js';
+import { Health } from './health.js';
 import { Awake, LoginItem, ProjectsFolder } from './machine.js';
 import { Push } from './push.js';
 import { Settings } from './settings.js';
@@ -24,14 +25,15 @@ export function createRuntime({ dataDir, dbPath, fetch = globalThis.fetch, exec 
   const previews = new Previews({ launch, host: previewHost, share: sharePreviews });
   const terminals = liveSessions && !app ? new Terminals({ exec }) : null;
   const push = new Push({ store, fetch, log });
+  const health = new Health({ settings, exec });
   const folder = new ProjectsFolder({ store, dataDir, exec, app, home, platform });
-  const service = new ProjectService({ store, settings, dataDir, exec, previews, terminals, terminalOffered: !app, skills, folder, repoPrefix, appDomains, transcriptsRoot, notify: (message) => push.send(message), log });
-  const welcome = app ? new Welcome({ store, settings, exec, launch }) : null;
+  const service = new ProjectService({ store, settings, dataDir, exec, previews, terminals, terminalOffered: !app, skills, folder, health, repoPrefix, appDomains, transcriptsRoot, notify: (message) => push.send(message), log });
+  const welcome = app ? new Welcome({ store, settings, exec, launch, changed: () => health.reset() }) : null;
   // Its way in is made by the web server, which hands it over once it exists.
   const phone = app ? new PhoneAccess({ store, secrets, previews, launch, exec, home, confirm: phoneConfirm }) : null;
   // What belongs to the Mac the app is on: opening at login, which only the app itself can
   // switch, and keeping the Mac awake.
   const autostart = app && appProgram ? new LoginItem({ exec, program: appProgram }) : null;
   const awake = app ? new Awake({ store, launch, platform }) : null;
-  return { store, settings, secrets, service, previews, push, welcome, phone, folder, awake, autostart };
+  return { store, settings, secrets, service, previews, push, welcome, phone, folder, awake, autostart, health };
 }

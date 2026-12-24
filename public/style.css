@@ -600,3 +600,8 @@ body.setup #view { max-width: 36rem !important; }
 /* A "look around" copy says what it is on every screen. */
 #looking { position: sticky; top: 0; z-index: 20; padding: 0.6rem 1rem; display: flex; align-items: center; justify-content: center; gap: 0.9rem; flex-wrap: wrap; background: color-mix(in srgb, var(--accent) 18%, var(--bg)); border-bottom: 1px solid var(--line); font-size: 0.9rem; }
 #looking a.button { text-decoration: none; white-space: nowrap; }
+/* A sign-in that has lapsed, on every screen until it is put right. */
+#reconnect { position: sticky; top: 0; z-index: 19; padding: 0.55rem 1rem; display: flex; align-items: center; justify-content: center; gap: 0.9rem; flex-wrap: wrap; background: color-mix(in srgb, var(--warn) 16%, var(--bg)); border-bottom: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line)); font-size: 0.9rem; text-align: center; }
+#reconnect button { min-height: 2.2rem; padding: 0 0.9rem; white-space: nowrap; }
+/* A screen's own bar sticks below it, not under it. */
+.topbar { top: var(--banner, 0px); }

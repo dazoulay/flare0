@@ -20,7 +20,9 @@ export class Welcome {
   #claude = { at: 0, installed: false, signedIn: false };
   #domains = { at: 0, names: [] };
 
-  constructor({ store, settings, exec = realExec, launch = realLaunch }) {
+  constructor({ store, settings, exec = realExec, launch = realLaunch, changed = () => {} }) {
+    // Told whenever a sign-in has just been made, here or again later from Settings.
+    this.changed = changed;
     this.store = store;
     this.settings = settings;
     this.exec = exec;
@@ -161,6 +163,7 @@ export class Welcome {
       }
     }
     this.#jobs.delete(step);
+    this.changed();
   }
 
   async chooseAccount(id) {
@@ -169,6 +172,7 @@ export class Welcome {
     await this.settings.saveCloudflare({ source: 'wrangler', accountId: id });
     this.store.setSetting('cf_account_name', job.accounts.find((account) => account.id === id).name);
     this.#jobs.delete('cloudflare');
+    this.changed();
   }
 
   // The other way to connect Claude: paying per use with a key from the Anthropic console.
@@ -176,6 +180,7 @@ export class Welcome {
     if (!String(apiKey ?? '').trim()) throw new HttpError(400, 'Enter an Anthropic API key');
     await this.settings.saveAi({ mode: 'api_key', apiKey });
     this.cancel('claude');
+    this.changed();
   }
 
   cancel(step) {

@@ -81,6 +81,23 @@ export function signInControl(step, job, { label, during, act }) {
   return [waiting(during), h('p', { class: 'muted' }, job.url ? [out(job.url, 'Open the page again'), ' '] : null, cancel)];
 }
 
+// A sign-in done again after the welcome: in Settings, and wherever one has lapsed. `done` is
+// called once it holds; `alive` says whether anyone is still looking.
+export function signInAgain(step, { label, during, done, alive = () => true }) {
+  const box = h('div', { class: 'stack' });
+  let job = null;
+  const show = (status) => {
+    const next = status[step].job;
+    // Signed in just now: the job has gone and the connection is there.
+    if (job && !next && (status[step].connected ?? status[step].ready)) return done();
+    if (JSON.stringify(next) !== JSON.stringify(job) || !box.firstChild) box.replaceChildren(...signInControl(step, (job = next), { label, during, act }).flat().filter(Boolean));
+    if (job?.state === 'running' && alive()) setTimeout(() => alive() && api('GET', '/welcome').then(show).catch(() => {}), 1500);
+  };
+  const act = (method, path, body) => api(method, path, body).then(show, (err) => toast(err.message));
+  api('GET', '/welcome').then(show).catch(() => {});
+  return box;
+}
+
 export async function welcomeView(my) {
   document.body.classList.add('setup');
   drawTabs(null);

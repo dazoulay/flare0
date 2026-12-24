@@ -6,7 +6,7 @@ import { isOn, obstacle, turnOff, turnOn } from '../push.js';
 import { session } from '../session.js';
 import { loadMachine, machineCard } from './machine.js';
 import { phoneCard } from './phone.js';
-import { signInControl } from './welcome.js';
+import { signInAgain } from './welcome.js';
 
 export async function settingsView(my) {
   // The heading shows at once; the connections follow when they have loaded.
@@ -88,20 +88,7 @@ export async function settingsView(my) {
   };
   // In the Mac app, connecting again is the same sign-in the welcome uses: a button, a page in the
   // browser, and the card noticing by itself when it is done.
-  const again = (step, title, label, during) => {
-    const box = h('div', { class: 'stack' });
-    let job = null;
-    const show = (status) => {
-      const next = status[step].job;
-      // Signed in just now: the job has gone and the connection is there.
-      if (job && !next && (status[step].connected ?? status[step].ready)) return saved(title);
-      if (JSON.stringify(next) !== JSON.stringify(job) || !box.firstChild) box.replaceChildren(...signInControl(step, (job = next), { label, during, act }).flat().filter(Boolean));
-      if (job?.state === 'running' && nav.isCurrent(my)) setTimeout(() => nav.isCurrent(my) && api('GET', '/welcome').then(show).catch(() => {}), 1500);
-    };
-    const act = (method, path, body) => api(method, path, body).then(show, (err) => toast(err.message));
-    api('GET', '/welcome').then(show).catch(() => {});
-    return box;
-  };
+  const again = (step, title, label, during) => signInAgain(step, { label, during, done: () => saved(title), alive: () => nav.isCurrent(my) });
   const cloudflareSetup = app ? [again('cloudflare', 'Cloudflare', cloudflare.configured ? 'Sign in to Cloudflare again' : 'Connect Cloudflare', 'Waiting for you to press Allow on the Cloudflare page…')] : [
     h('p', { class: 'muted' }, 'Uses the account Wrangler is signed in with on this machine (npx wrangler login). Nothing is stored.'),
     signIn('Cloudflare', 'Use Wrangler sign-in', !cloudflare.configured, '/settings/cloudflare', 'wrangler'),

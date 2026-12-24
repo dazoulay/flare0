@@ -1186,6 +1186,48 @@ test('the Mac app can open at login and keep the Mac awake, both for the app to 
   assert.equal(env.folder.status().suggested, join(env.dataDir, 'Desktop', 'flare0'));
 });
 
+test('a sign-in that has lapsed is noticed, and seen to be put right', async (t) => {
+  const env = await makeEnv(t, { app: true, connect: false });
+  env.state.claudeSignedIn = true;
+  await env.settings.saveAi({ mode: 'subscription' });
+  await env.settings.saveGithub({ source: 'cli' });
+  await env.settings.saveCloudflare({ source: 'wrangler' });
+  assert.deepEqual(await env.health.check({ fresh: true }), { claude: 'ok', github: 'ok', cloudflare: 'ok' });
+
+  // Each of the three ends its sign-in in its own way.
+  env.state.claudeSignedIn = false;
+  env.state.fail.gh = true;
+  // What was learned is kept for a while, so asking again costs nothing.
+  assert.deepEqual(await env.health.check(), { claude: 'ok', github: 'ok', cloudflare: 'ok' });
+  assert.deepEqual(await env.health.check({ fresh: true }), { claude: 'expired', github: 'expired', cloudflare: 'ok' });
+
+  // Signing in again from the Mac app clears it without waiting.
+  env.state.signInMs = 0;
+  env.welcome.signIn('github');
+  env.welcome.signIn('claude');
+  for (let tries = 0; tries < 200 && ((await env.welcome.status()).github.job || (await env.welcome.status()).claude.job); tries++) await new Promise((done) => setTimeout(done, 10));
+  assert.deepEqual(await env.health.check(), { claude: 'ok', github: 'ok', cloudflare: 'ok' });
+
+  // A token GitHub no longer takes is the same thing, however the tool on this Mac feels about it.
+  env.state.fail.github = true;
+  assert.equal((await env.health.check({ fresh: true })).github, 'expired');
+  delete env.state.fail.github;
+
+  // Claude Code can believe it is signed in and still be turned away: a turn says so.
+  const project = await ready(env, { name: 'Lapsed' });
+  env.state.fail.claude = 'Invalid API key · Please run /login';
+  env.service.prompt(project.id, 'Hello');
+  await env.service.idle();
+  assert.equal(env.service.detail(project.id).runs.at(-1).status, 'error');
+  assert.equal((await env.health.check()).claude, 'expired');
+  assert.equal((await env.health.check({ fresh: true })).claude, 'expired');
+  // Any other failure is not about the sign-in, and a turn that works shows it is back.
+  delete env.state.fail.claude;
+  env.service.prompt(project.id, 'Hello again');
+  await env.service.idle();
+  assert.equal((await env.health.check()).claude, 'ok');
+});
+
 test('an at sign points Claude at a file of this project, and nothing outside it', async (t) => {
   const env = await makeEnv(t);
   const project = await ready(env, { name: 'Pointer' });

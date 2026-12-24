@@ -60,7 +60,7 @@ export class ProjectService {
   #live = new Map(); // run id -> steps taken so far, while Claude is still working
   #sessions = new Map(); // projects with a live session open -> when it opened; its turns and changes are saved when it ends
 
-  constructor({ store, settings, dataDir, exec, previews = null, terminals = null, terminalOffered = true, skills = null, folder = null, repoPrefix = '', appDomains = [], transcriptsRoot = defaultTranscriptsRoot(), notify = null, log = console.error }) {
+  constructor({ store, settings, dataDir, exec, previews = null, terminals = null, terminalOffered = true, skills = null, folder = null, health = null, repoPrefix = '', appDomains = [], transcriptsRoot = defaultTranscriptsRoot(), notify = null, log = console.error }) {
     this.notify = notify;
     // The Mac app is for people who do not use a terminal: there, the live session is not shown at all.
     this.terminalOffered = terminalOffered;
@@ -78,6 +78,8 @@ export class ProjectService {
     // Where projects were kept before the folder could be chosen, and still are unless one is.
     this.dataDir = dataDir;
     this.folder = folder;
+    // Told how each turn of Claude's went, which is how a lapsed sign-in is noticed.
+    this.health = health;
   }
 
   // The folder new projects are made in.
@@ -492,6 +494,7 @@ export class ProjectService {
       if (rewound && sessionId) text = `${REWOUND_NOTE}\n\n${text}`;
       const reply = await runClaude({ exec, cwd: dir, prompt: text, sessionId, apiKey, mode, model: project.model, effort: project.effort ?? DEFAULT_EFFORT, skills: this.skills, onUsage: (usage) => this.#noteUsage(id, usage), signal: stopper.signal, onStep: (step) => steps.push(step), talk: (say) => this.#talks.set(id, { say, steps }), onStart: (start) => Array.isArray(start.slash_commands) && store.setSetting(COMMANDS, JSON.stringify(start.slash_commands.filter((name) => typeof name === 'string' && !name.startsWith('_')).slice(0, 300))) });
       store.updateProject(id, { claude_session_id: reply.sessionId });
+      this.health?.heard(null);
       // The last thing Claude says is the reply itself, so it is not repeated as a step.
       if (steps.at(-1)?.kind === 'say') steps.pop();
       store.finishRun(run.id, 'success', reply.text, steps);
@@ -505,6 +508,7 @@ export class ProjectService {
       if (err.stopped) store.finishRun(run.id, 'stopped', 'Stopped. Anything already changed is still in the files; say what to do next.', steps);
       else {
         store.finishRun(run.id, 'error', err.message, steps);
+        this.health?.heard(err.message);
         this.#tell(project, 'failed', err.message);
       }
       return;
