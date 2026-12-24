@@ -94,6 +94,15 @@ const MIGRATIONS = [
   // Going live became a button: nothing reaches the internet on its own any more, so the projects
   // that used to deploy every change now wait to be told, like the rest.
   (db) => db.exec('UPDATE projects SET dev = 1'),
+  // How hard Claude thinks on a project, and for each conversation which model answered last and
+  // how full its memory is, so the chat can always say.
+  (db) =>
+    db.exec(`
+      ALTER TABLE projects ADD COLUMN effort TEXT;
+      ALTER TABLE conversations ADD COLUMN model_name TEXT;
+      ALTER TABLE conversations ADD COLUMN context_used INTEGER;
+      ALTER TABLE conversations ADD COLUMN context_window INTEGER;
+    `),
 ];
 
 function migrate(db) {
@@ -113,7 +122,7 @@ function migrate(db) {
 }
 
 const PROJECT_COLUMNS = new Set([
-  'name', 'model', 'status', 'error', 'repo_full_name', 'repo_url', 'clone_url', 'url', 'claude_session_id', 'last_worked_at', 'phase', 'dev', 'head_commit', 'pushed_commit', 'deployed_commit', 'domain', 'conversation_id',
+  'name', 'model', 'effort', 'status', 'error', 'repo_full_name', 'repo_url', 'clone_url', 'url', 'claude_session_id', 'last_worked_at', 'phase', 'dev', 'head_commit', 'pushed_commit', 'deployed_commit', 'domain', 'conversation_id',
 ]);
 
 const now = () => new Date().toISOString();
@@ -205,6 +214,30 @@ export class Store {
     this.db.prepare('INSERT INTO conversations (id, project_id, created_at) VALUES (?, ?, ?)').run(id, projectId, now());
     this.updateProject(projectId, { conversation_id: id, claude_session_id: null });
     return id;
+  }
+
+  // What the conversation in use last heard from Claude: the model that answered, how many tokens
+  // it is holding, and how many it can hold. Only what is given changes.
+  noteContext(projectId, { model, used, window }) {
+    this.db
+      .prepare(
+        `UPDATE conversations SET model_name = COALESCE(?, model_name), context_used = COALESCE(?, context_used), context_window = COALESCE(?, context_window)
+         WHERE id = (SELECT conversation_id FROM projects WHERE id = ?)`,
+      )
+      .run(model ?? null, used ?? null, window ?? null, projectId);
+  }
+
+  // Forgets which model answered last, when another has been chosen.
+  forgetModel(projectId) {
+    this.db.prepare('UPDATE conversations SET model_name = NULL WHERE id = (SELECT conversation_id FROM projects WHERE id = ?)').run(projectId);
+  }
+
+  // The same, read back. A model's size is known from any conversation it has answered in.
+  context(projectId) {
+    const row = this.db.prepare('SELECT model_name, context_used, context_window FROM conversations WHERE id = (SELECT conversation_id FROM projects WHERE id = ?)').get(projectId);
+    if (!row) return { model: null, used: null, window: null };
+    const window = row.context_window ?? (row.model_name ? this.db.prepare('SELECT context_window FROM conversations WHERE model_name = ? AND context_window IS NOT NULL ORDER BY rowid DESC LIMIT 1').get(row.model_name)?.context_window : null) ?? null;
+    return { model: row.model_name, used: row.context_used, window };
   }
 
   // Returns to an earlier conversation. False when it is not one of this project's.

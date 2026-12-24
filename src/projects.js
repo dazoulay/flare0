@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, resolve, sep } from 'node:path';
-import { BUILD_PROMPT, BUILD_REQUEST, MODELS, REVIEW_FILE, reviewRequest, runClaude, suggestName } from './claude.js';
+import { BUILD_PROMPT, BUILD_REQUEST, DEFAULT_EFFORT, EFFORTS, MODELS, REVIEW_FILE, reviewRequest, runClaude, suggestName } from './claude.js';
 import { estimateCost } from './costs.js';
 import * as git from './git.js';
 import { inspectProject } from './inspect.js';
@@ -216,6 +216,9 @@ export class ProjectService {
     this.#keepPreview(project);
     return {
       ...this.#view(project),
+      effort: project.effort ?? DEFAULT_EFFORT,
+      // The model that last answered in this conversation, and how full its memory is.
+      context: this.store.context(id),
       dir: this.dir(project),
       liveSession: { available: !!this.terminals, ...(this.terminalOffered ? {} : { offered: false }), open: this.#sessions.has(id), attach: Terminals.attachCommand(project) },
       // v1 is the first saved change. Which one the code is on, and which one is on the internet.
@@ -232,6 +235,16 @@ export class ProjectService {
     model = String(model ?? '').trim() || null;
     if (model && !MODELS.includes(model)) throw new HttpError(400, 'Unknown model');
     this.store.updateProject(id, { model });
+    // Until the new one has answered, what is shown is the choice, not the one that answered last.
+    this.store.forgetModel(id);
+    return this.detail(id);
+  }
+
+  // How hard Claude thinks on this project from its next message on.
+  setEffort(id, effort) {
+    this.#get(id);
+    if (!EFFORTS.includes(effort)) throw new HttpError(400, 'Unknown effort');
+    this.store.updateProject(id, { effort });
     return this.detail(id);
   }
 
@@ -467,7 +480,7 @@ export class ProjectService {
       // After a rewind the files no longer match what Claude remembers of this conversation.
       const rewound = store.listRuns(id).filter((entry) => entry.id !== run.id && ['prompt', 'plan', 'rewind'].includes(entry.kind)).at(-1)?.kind === 'rewind';
       if (rewound && sessionId) text = `${REWOUND_NOTE}\n\n${text}`;
-      const reply = await runClaude({ exec, cwd: dir, prompt: text, sessionId, apiKey, mode, model: project.model, skills: this.skills, signal: stopper.signal, onStep: (step) => steps.push(step), talk: (say) => this.#talks.set(id, { say, steps }), onStart: (start) => Array.isArray(start.slash_commands) && store.setSetting(COMMANDS, JSON.stringify(start.slash_commands.filter((name) => typeof name === 'string' && !name.startsWith('_')).slice(0, 300))) });
+      const reply = await runClaude({ exec, cwd: dir, prompt: text, sessionId, apiKey, mode, model: project.model, effort: project.effort ?? DEFAULT_EFFORT, skills: this.skills, onUsage: (usage) => this.#noteUsage(id, usage), signal: stopper.signal, onStep: (step) => steps.push(step), talk: (say) => this.#talks.set(id, { say, steps }), onStart: (start) => Array.isArray(start.slash_commands) && store.setSetting(COMMANDS, JSON.stringify(start.slash_commands.filter((name) => typeof name === 'string' && !name.startsWith('_')).slice(0, 300))) });
       store.updateProject(id, { claude_session_id: reply.sessionId });
       // The last thing Claude says is the reply itself, so it is not repeated as a step.
       if (steps.at(-1)?.kind === 'say') steps.pop();
@@ -705,6 +718,15 @@ export class ProjectService {
     return this.#start({ ...project, phase: 'build' }, 'Build it', BUILD_REQUEST, 'build');
   }
 
+  // Keeps what a turn says about the conversation's size. A model's capacity is kept only when it
+  // is the model this conversation is on, since a turn can also use smaller ones for odd jobs.
+  #noteUsage(id, { model, used, windowOf, window }) {
+    if (windowOf) {
+      const on = this.store.context(id).model;
+      if (on && (on === windowOf || on.startsWith(windowOf) || windowOf.startsWith(on))) this.store.noteContext(id, { window });
+    } else this.store.noteContext(id, { model, used });
+  }
+
   // Has Claude review the architecture: it writes what it found as a page, then asks which of its
   // suggestions to take further. Nothing is changed until the owner picks one.
   async review(id) {
@@ -749,7 +771,7 @@ export class ProjectService {
   }
 
   // Starts a fresh conversation: Claude begins without the earlier one's memory, but the code,
-  // CONTEXT.md and the decision records are all still there for it to read.
+  // glossary and the decision records are all still there for it to read.
   newConversation(id) {
     const project = this.#ready(id);
     if (!this.store.listRuns(id).some((run) => run.prompt)) return this.detail(id);

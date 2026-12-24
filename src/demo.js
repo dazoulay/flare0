@@ -77,6 +77,7 @@ export function createFakes(root, { delayMs = 0, fresh = false } = {}) {
     hold: null,
     claudeEdits: true,
     sessions: 0,
+    held: {},
   };
   const pause = () => (delayMs ? new Promise((done) => setTimeout(done, delayMs)) : null);
 
@@ -243,12 +244,18 @@ export function createFakes(root, { delayMs = 0, fresh = false } = {}) {
       const questions = state.claudeAsks ?? (planning ? DEMO_QUESTIONS : reviewing ? DEMO_REVIEW_QUESTIONS : null);
       const text = questions ? 'I am waiting for your answers.' : `Done: ${options.input}`;
       const file = join(options.cwd, planning ? 'GLOSSARY.md' : 'NOTES.md');
+      // It says which model it is and how much it is holding, as the real one does: a little
+      // more every turn of a conversation.
+      const named = args.includes('--model') ? args[args.indexOf('--model') + 1] : 'opus';
+      const model = { fable: 'claude-fable-5-2', opus: 'claude-opus-5-6', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5' }[named] ?? named;
+      const held = (state.held[sessionId] = (state.held[sessionId] ?? 21_000) + 9_000);
       const stream = [
-        { type: 'assistant', message: { content: [{ type: 'text', text: 'Let me look at the project.' }, { type: 'tool_use', name: 'Read', input: { file_path: join(options.cwd, 'src/index.js') } }] } },
+        { type: 'system', subtype: 'init', model, session_id: sessionId },
+        { type: 'assistant', message: { usage: { input_tokens: 40, cache_read_input_tokens: held - 240, cache_creation_input_tokens: 0, output_tokens: 200 }, content: [{ type: 'text', text: 'Let me look at the project.' }, { type: 'tool_use', name: 'Read', input: { file_path: join(options.cwd, 'src/index.js') } }] } },
         ...(state.claudeEdits ? [{ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Edit', input: { file_path: file } }] } }] : []),
         ...(questions ? [{ type: 'assistant', message: { content: [{ type: 'text', text: 'A few things to settle first.' }, { type: 'tool_use', name: 'AskUserQuestion', input: { questions } }] } }, { type: 'control_request', request_id: `ask-${state.sessions}`, request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input: { questions } } }] : []),
         { type: 'assistant', message: { content: [{ type: 'text', text }] } },
-        { type: 'result', subtype: 'success', is_error: false, result: text, session_id: sessionId },
+        { type: 'result', subtype: 'success', is_error: false, result: text, session_id: sessionId, modelUsage: { [model]: { contextWindow: 200_000 } } },
       ];
       const stdout = stream.map((message) => JSON.stringify(message)).join('\n') + '\n';
       // Delivered in two ragged pieces, the way a real pipe splits lines.

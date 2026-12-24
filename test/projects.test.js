@@ -1099,6 +1099,36 @@ test('the architecture can be reviewed: Claude writes a page and asks which idea
   assert.equal(last.activity.find((step) => step.kind === 'ask').questions[0].question, 'Which idea should we explore?');
 });
 
+test('a project says which model is at work, how hard it thinks and how full the chat is', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Metered' });
+  assert.equal(project.effort, 'high');
+  assert.deepEqual(project.context, { model: null, used: null, window: null });
+  const turn = async (text) => {
+    env.service.prompt(project.id, text);
+    await env.service.idle();
+    return env.state.execs.findLast((call) => call.cmd === 'claude').args;
+  };
+  let args = await turn('One');
+  assert.equal(args[args.indexOf('--effort') + 1], 'high');
+  assert.deepEqual(env.service.detail(project.id).context, { model: 'claude-opus-5-6', used: 30_000, window: 200_000 });
+  // It fills as the conversation goes on.
+  await turn('Two');
+  assert.equal(env.service.detail(project.id).context.used, 39_000);
+
+  assert.throws(() => env.service.setEffort(project.id, 'frantic'), { status: 400 });
+  assert.equal(env.service.setEffort(project.id, 'low').effort, 'low');
+  // Choosing another model forgets which one answered last, until the new one has.
+  assert.equal(env.service.setModel(project.id, 'haiku').context.model, null);
+  args = await turn('Three');
+  assert.equal(args[args.indexOf('--effort') + 1], 'low');
+  assert.equal(env.service.detail(project.id).context.model, 'claude-haiku-5-5');
+
+  // A new chat starts empty, but the model's size is already known.
+  env.service.newConversation(project.id);
+  assert.deepEqual(env.service.detail(project.id).context, { model: null, used: null, window: null });
+});
+
 test('an at sign points Claude at a file of this project, and nothing outside it', async (t) => {
   const env = await makeEnv(t);
   const project = await ready(env, { name: 'Pointer' });

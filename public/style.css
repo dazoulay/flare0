@@ -90,8 +90,8 @@ a { color: var(--accent); }
 
 #view { max-width: 36rem; min-height: 100dvh; margin: 0 auto; padding: var(--top) 1rem calc(1.5rem + var(--bottom)); display: flex; flex-direction: column; gap: 0.75rem; }
 /* Leave room for the floating prompt, and more while the Build button sits above it. */
-#view:has(> .dock:not([hidden])) { padding-bottom: calc(8rem + var(--bottom)); }
-#view:has(> .dock > button.big:not([hidden])) { padding-bottom: calc(12rem + var(--bottom)); }
+#view:has(> .dock:not([hidden])) { padding-bottom: calc(9.75rem + var(--bottom)); }
+#view:has(> .dock > button.big:not([hidden])) { padding-bottom: calc(13.75rem + var(--bottom)); }
 /* The home screens end above the floating tab bar. */
 #view.home { padding-bottom: calc(7.5rem + var(--bottom)); gap: 0; }
 
@@ -304,6 +304,14 @@ a.waiting span { color: var(--accent); }
 .dock:has(.composer textarea:focus-visible) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow); }
 .composer button[type='submit'] { min-height: 2.6rem; border-radius: 2rem; }
 .dock .big { border-radius: 1.4rem; }
+/* The model at work, its effort and how full the chat is: one quiet line under the message box. */
+button.meter { min-height: 1.75rem; margin: -0.15rem 0 -0.2rem; padding: 0 0.6rem; justify-content: flex-start; gap: 0.4rem; border: 0; background: transparent; color: var(--muted); font-size: 0.78rem; font-weight: 600; white-space: nowrap; overflow: hidden; }
+button.meter:hover { color: var(--text); background: transparent; }
+.meter .sep { opacity: 0.6; }
+.meter .full { color: var(--warn, #e0a840); }
+.meter .gauge { flex: none; width: 2.6rem; height: 0.3rem; margin-left: 0.15rem; border-radius: 1rem; background: var(--line); overflow: hidden; }
+.meter .gauge span { display: block; height: 100%; border-radius: 1rem; background: var(--accent); }
+.meter .gauge.full span { background: var(--warn, #e0a840); }
 
 /* The steps Claude took: live while it works, folded under the reply afterwards. */
 .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.2rem; color: var(--muted); font-size: 0.8rem; }

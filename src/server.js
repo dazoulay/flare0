@@ -225,7 +225,7 @@ export function createApp({ service, settings, push = null, autostart = null, st
         if (b && !c && method === 'GET') return service.detail(b);
         if (b && !c && method === 'PATCH') {
           const body = await readJson(req);
-          return 'model' in body ? service.setModel(b, body.model) : service.rename(b, body.name);
+          return 'model' in body ? service.setModel(b, body.model) : 'effort' in body ? service.setEffort(b, body.effort) : service.rename(b, body.name);
         }
         if (b && !c && method === 'DELETE') {
           await service.delete(b);

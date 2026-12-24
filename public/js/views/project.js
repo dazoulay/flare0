@@ -4,7 +4,7 @@ import { announce, glyph, h, openSheet, setTitle, sheet, swap, toast, view } fro
 import { markdown } from '../markdown.js';
 import { markSeen, recent } from '../home.js';
 import { nav } from '../nav.js';
-import { chatsSheet, deleteSheet, modelSheet, statusChip, switchSheet } from '../sheets.js';
+import { chatsSheet, deleteSheet, modelSheet, statusChip, switchSheet, working } from '../sheets.js';
 import { analyticsPanel } from './analytics.js';
 import { architecturePanel } from './architecture.js';
 import { changesSheet, codePanel } from './code.js';
@@ -261,7 +261,8 @@ export async function projectView(id, my) {
   let fileList = null; // this project's files, while they are being offered
   // Commands a terminal answers with a screen of its own are answered here by flare0's.
   const NATIVE = {
-    model: () => modelSheet(project, (label) => (toast(`Model: ${label}`), refresh().catch(() => {}))),
+    model: () => modelSheet(project, (said) => (toast(said), refresh().catch(() => {}))),
+    effort: () => NATIVE.model(),
     clear: () => run('POST', '/conversations').then((ok) => ok && toast('Started a new chat')),
     new: () => NATIVE.clear(),
   };
@@ -315,7 +316,7 @@ export async function projectView(id, my) {
     if (slash) {
       commands ??= api('GET', '/commands').catch(() => []);
       const names = await commands;
-      next = ranked([...new Set(['model', 'clear', ...names])], slash[1], (name) => [name, name.split(':').at(-1)]).map((name) => ({ label: `/${name}`, insert: `/${name} ` }));
+      next = ranked([...new Set(['model', 'effort', 'clear', ...names])], slash[1], (name) => [name, name.split(':').at(-1)]).map((name) => ({ label: `/${name}`, insert: `/${name} ` }));
       token = slash[0];
     } else if (at) {
       fileList ??= api('GET', `/projects/${id}/files`).catch(() => []);
@@ -352,7 +353,26 @@ export async function projectView(id, my) {
   // Shown when the running app reports an error, with a way to hand it straight to Claude.
   const problem = h('div', { class: 'problem', hidden: true });
   const build = h('button', { class: 'primary big', type: 'button', hidden: true }, 'Build it');
-  const dock = h('div', { class: 'dock' }, problem, build, attached, menu, composer);
+  // Always in sight while chatting: which model is at work, how hard it thinks, and how full its
+  // memory of this chat is. Tapping it changes the first two.
+  const meter = h('button', { class: 'meter', type: 'button', onclick: () => NATIVE.model() });
+  let metered = '';
+  const drawMeter = () => {
+    const { model, effort, percent, context } = working(project);
+    const parts = [model, effort, context].filter(Boolean);
+    if (parts.join() === metered) return;
+    metered = parts.join();
+    meter.replaceChildren(
+      h('span', {}, model),
+      h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'),
+      h('span', {}, effort),
+      context && h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'),
+      context && h('span', { class: percent >= 80 ? 'full' : '' }, context),
+      percent != null && h('span', { class: `gauge${percent >= 80 ? ' full' : ''}`, 'aria-hidden': 'true' }, h('span', { style: `width:${Math.max(4, percent)}%` })),
+    );
+    meter.setAttribute('aria-label', `${parts.join(', ')}. Change the model or the effort.`);
+  };
+  const dock = h('div', { class: 'dock' }, problem, build, attached, menu, composer, meter);
 
   let headDrawn = ''; // what the header and the tabs last showed, so they are only redrawn on a change
   let tabsDrawn = '';
@@ -759,6 +779,7 @@ export async function projectView(id, my) {
     build.hidden = !planning;
     build.disabled = project.busy;
     input.placeholder = placeholder();
+    drawMeter();
 
     // A preview takes a few seconds to come up; keep looking until its link can be shown.
     if (!fresh) return;

@@ -7,6 +7,29 @@ import { ago } from './format.js';
 // The model a new project starts on, unless another is picked.
 const DEFAULT_MODEL = 'opus';
 const MODELS = [['', 'Claude Code default'], ['fable', 'Fable'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']];
+// How hard Claude thinks before it answers.
+const EFFORTS = [['low', 'Low', 'Quickest. For small, plain changes.'], ['medium', 'Medium', 'A balance of speed and care.'], ['high', 'High', 'Careful. The usual choice.'], ['xhigh', 'Extra high', 'Slower, for hard problems.'], ['max', 'Max', 'Slowest and most thorough.']];
+
+// "claude-opus-5-6" as people say it: "Opus 5.6".
+function modelName(id) {
+  const [, family, major, minor] = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)/.exec(id ?? '') ?? [];
+  if (!family) return String(id ?? '').replace(/^claude-/, '');
+  return `${family[0].toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ''}`;
+}
+
+// What is at work in a project's chat: the model, how hard it thinks, and how full its memory of
+// the conversation is. The model is the one that last answered, or the one chosen until it has.
+export function working(project) {
+  const { model, used, window } = project.context ?? {};
+  const percent = used && window ? Math.min(100, Math.round((used / window) * 100)) : null;
+  return {
+    model: model ? modelName(model) : (MODELS.find(([value]) => value === (project.model ?? ''))?.[1] ?? project.model),
+    effort: EFFORTS.find(([value]) => value === project.effort)?.[1] ?? project.effort,
+    percent,
+    // Before the model's size is known, how much it holds is all there is to say.
+    context: percent != null ? `${percent}% context` : used ? `${Math.round(used / 1000)}k tokens` : null,
+  };
+}
 
 export function statusChip(project) {
   if (project.status === 'creating') return h('span', { class: 'chip work' }, 'Setting up…');
@@ -113,26 +136,33 @@ export async function chatsSheet(projectId, changed) {
   );
 }
 
-// Which Claude model works on a project, as "/model" chooses it in a terminal.
+// Which Claude model works on a project and how hard it thinks, as "/model" and "/effort" choose
+// them in a terminal.
 export function modelSheet(project, onChanged) {
   const error = h('p', { class: 'error', role: 'alert' });
-  const choose = (value) => async () => {
+  const change = (body, said) => async () => {
     error.textContent = '';
     try {
-      await api('PATCH', `/projects/${project.id}`, { model: value });
+      await api('PATCH', `/projects/${project.id}`, body);
       sheet.close();
-      onChanged(MODELS.find(([each]) => each === value)[1]);
+      onChanged(said);
     } catch (err) {
       error.textContent = err.message;
     }
   };
+  const choose = (value) => change({ model: value }, `Model: ${MODELS.find(([each]) => each === value)[1]}`);
+  const { percent } = working(project);
   openSheet(
     h(
       'div',
       { class: 'stack' },
-      h('h2', {}, 'Model'),
+      h('h2', {}, 'Model and effort'),
       h('p', { class: 'muted' }, 'The Claude model that works on this project. A change applies from your next message.'),
       h('ul', { class: 'list' }, MODELS.map(([value, label]) => h('li', {}, h('button', { class: `pick${(project.model ?? '') === value ? ' current' : ''}`, type: 'button', 'aria-current': (project.model ?? '') === value ? 'true' : null, onclick: choose(value) }, h('span', { class: 'name' }, label), (project.model ?? '') === value ? h('span', { class: 'muted' }, 'In use') : null)))),
+      h('h3', {}, 'Effort'),
+      h('p', { class: 'muted' }, 'How hard Claude thinks before it answers. More is slower and uses more of your Claude plan.'),
+      h('ul', { class: 'list' }, EFFORTS.map(([value, label, note]) => h('li', {}, h('button', { class: `pick${project.effort === value ? ' current' : ''}`, type: 'button', 'aria-current': project.effort === value ? 'true' : null, onclick: change({ effort: value }, `Effort: ${label}`) }, h('span', { class: 'name' }, label), h('span', { class: 'muted' }, project.effort === value ? 'In use' : note))))),
+      percent != null && h('p', { class: 'muted' }, `This chat fills ${percent}% of what Claude can hold in mind at once. When it gets full Claude keeps a summary of the earlier part by itself; a new chat (type /clear) starts from empty.`),
       error,
     ),
   );

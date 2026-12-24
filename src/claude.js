@@ -39,6 +39,9 @@ ${history || '(none yet)'}`;
 
 // Aliases the Claude Code CLI resolves to its current model of each family.
 export const MODELS = ['fable', 'opus', 'sonnet', 'haiku'];
+// How hard Claude thinks before it answers, as Claude Code names it.
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+export const DEFAULT_EFFORT = 'high';
 
 // Tools the owner has chosen to allow on top of the standard ones, such as a browser from their own
 // Claude Code setup: FLARE0_TOOLS="mcp__chrome-devtools". Without it Claude is asked for permission
@@ -67,7 +70,7 @@ function questionsOf(input) {
 
 // `skills` is a folder holding a Claude Code plugin of skills that goes with every turn: in the
 // Mac app, the copy of Matt Pocock's skills inside it.
-const args = (mode, model, skills) => [
+const args = (mode, model, skills, effort) => [
   '-p',
   ...(model ? ['--model', model] : []),
   '--input-format', 'stream-json',
@@ -80,6 +83,7 @@ const args = (mode, model, skills) => [
   '--permission-prompt-tool', 'stdio',
   '--allowedTools', allowed(),
   ...(skills ? ['--plugin-dir', skills] : []),
+  ...(effort ? ['--effort', effort] : []),
   '--append-system-prompt', mode === 'plan' ? PLAN_PROMPT : BUILD_PROMPT,
 ];
 
@@ -158,8 +162,24 @@ const LATE_MS = 20_000;
 // `onStart` is given what Claude reports as it starts.
 // `talk` is handed a function that says one more thing to Claude while it works, as typing into
 // its terminal would: Claude takes it up when it next can. It returns false once it is too late.
-export async function runClaude({ exec, cwd, prompt, sessionId = null, apiKey = null, mode = 'build', model = null, skills = null, onStep = null, onStart = null, talk = null, signal = null, timeoutMs = 15 * 60_000 }) {
-  const base = args(mode, model, skills);
+// What a message says about the conversation's size. Claude names its model as it starts; each
+// thing it says carries how many tokens it was holding when it said it (what a helper it sent off
+// was holding is the helper's own business); and the result says how many the model can hold.
+function usageOf(message) {
+  if (message?.type === 'system' && message.subtype === 'init' && message.model) return [{ model: String(message.model) }];
+  if (message?.type === 'assistant' && !message.parent_tool_use_id && message.message?.usage) {
+    const { input_tokens: fresh = 0, cache_creation_input_tokens: written = 0, cache_read_input_tokens: read = 0, output_tokens: said = 0 } = message.message.usage;
+    const used = fresh + written + read + said;
+    return used > 0 ? [{ used }] : [];
+  }
+  if (message?.type === 'result' && message.modelUsage) {
+    return Object.entries(message.modelUsage).filter(([, each]) => each?.contextWindow > 0).map(([model, each]) => ({ windowOf: model, window: each.contextWindow }));
+  }
+  return [];
+}
+
+export async function runClaude({ exec, cwd, prompt, sessionId = null, apiKey = null, mode = 'build', model = null, effort = null, skills = null, onStep = null, onStart = null, onUsage = null, talk = null, signal = null, timeoutMs = 15 * 60_000 }) {
+  const base = args(mode, model, skills, effort);
   const extras = [];
   const attempt = async (resume) => {
     let result;
@@ -183,6 +203,7 @@ export async function runClaude({ exec, cwd, prompt, sessionId = null, apiKey = 
         clearTimeout(late);
         // Claude opens by saying what it has to hand, its slash commands among it.
         if (message?.type === 'system' && message.subtype === 'init') onStart?.(message);
+        if (onUsage) for (const usage of usageOf(message)) onUsage(usage);
         if (message?.type === 'user' && message.isReplay) heard++;
         // Claude asking leave to use a tool. Its questions for the owner come this way: they are
         // already on their way to the screen as a step, so here it is only told to wait.
