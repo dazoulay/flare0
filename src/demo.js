@@ -14,6 +14,30 @@ const cfError = (message, status) => json({ success: false, errors: [{ message }
 // each fake GitHub repo is a bare repository on disk, so pushes are exercised for real.
 // With `fresh`, it is a Mac nothing has been set up on: no Claude Code, and nobody signed in to
 // anything, until the welcome's own steps change that.
+// What the simulated Claude asks while planning.
+const DEMO_QUESTIONS = [
+  {
+    question: 'Who is it for?',
+    header: 'Audience',
+    multiSelect: false,
+    options: [
+      { label: 'Just me (Recommended)', description: 'No sign-in to build. It keeps the first version small.' },
+      { label: 'Me and a few people I invite', description: 'Each person signs in and sees their own things.' },
+      { label: 'Anyone on the internet', description: 'Open sign-up, which needs more care about misuse.' },
+    ],
+  },
+  {
+    question: 'What should it do on day one?',
+    header: 'First version',
+    multiSelect: true,
+    options: [
+      { label: 'Add and edit entries', description: 'The one screen you would open most.' },
+      { label: 'Search', description: 'Find an entry by a word in it.' },
+      { label: 'Share a link', description: 'Send one entry to someone who has no account.' },
+    ],
+  },
+];
+
 export function createFakes(root, { delayMs = 0, fresh = false } = {}) {
   const state = {
     workers: new Set(),
@@ -189,13 +213,15 @@ export function createFakes(root, { delayMs = 0, fresh = false } = {}) {
         writeFileSync(join(options.cwd, path), text);
       }
       const sessionId = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : `session-${++state.sessions}`;
-      const text = planning
-        ? '❓ Q1 - Who is it for: just you, or will other people sign in?\n\n➡️ Start with just you. It keeps the first version small.\n\n❓ Q2 - What is the one thing it must do on day one?\n\n➡️ Pick the single screen you would open most.'
-        : `Done: ${options.input}`;
+      // While planning it asks the way the real one is told to: with its question tool, which
+      // flare0 answers by telling it to wait. Tests can have it ask while building too.
+      const questions = state.claudeAsks ?? (planning ? DEMO_QUESTIONS : null);
+      const text = questions ? 'I am waiting for your answers.' : `Done: ${options.input}`;
       const file = join(options.cwd, planning ? 'CONTEXT.md' : 'NOTES.md');
       const stream = [
         { type: 'assistant', message: { content: [{ type: 'text', text: 'Let me look at the project.' }, { type: 'tool_use', name: 'Read', input: { file_path: join(options.cwd, 'src/index.js') } }] } },
         ...(state.claudeEdits ? [{ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Edit', input: { file_path: file } }] } }] : []),
+        ...(questions ? [{ type: 'assistant', message: { content: [{ type: 'text', text: 'A few things to settle first.' }, { type: 'tool_use', name: 'AskUserQuestion', input: { questions } }] } }, { type: 'control_request', request_id: `ask-${state.sessions}`, request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input: { questions } } }] : []),
         { type: 'assistant', message: { content: [{ type: 'text', text }] } },
         { type: 'result', subtype: 'success', is_error: false, result: text, session_id: sessionId },
       ];

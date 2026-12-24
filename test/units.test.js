@@ -352,6 +352,32 @@ test('a running command can be stopped, and a stopped Claude reply is not retrie
   assert.equal(calls, 1);
 });
 
+test('a question Claude puts to the owner becomes a step, and Claude is told to wait for the answer', async () => {
+  const written = [];
+  const steps = [];
+  const line = (message) => `${JSON.stringify(message)}\n`;
+  const questions = [{ question: 'Who is it for?', header: 'Audience', multiSelect: false, options: [{ label: 'Just me (Recommended)', description: 'Small.' }, { label: 'Everyone', description: 'Open.' }] }];
+  const fake = (cmd, args, options) =>
+    new Promise((resolve) => {
+      let out = '';
+      const emit = (message) => ((out += line(message)), options.onStdout(line(message)));
+      options.feed({ write: (text) => written.push(JSON.parse(text)), end: () => resolve({ code: 0, stdout: out, stderr: '' }) });
+      emit({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'AskUserQuestion', input: { questions } }] } });
+      emit({ type: 'control_request', request_id: 'r-1', request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input: { questions } } });
+      emit({ type: 'control_request', request_id: 'r-2', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' } } });
+      emit({ type: 'control_request', request_id: 'r-3', request: { subtype: 'something_else' } });
+      emit({ type: 'result', is_error: false, result: 'Waiting for your answers.', session_id: 's-1' });
+    });
+  const out = await runClaude({ exec: fake, cwd: '/p', prompt: 'plan it', mode: 'plan', onStep: (step) => steps.push(step) });
+  assert.equal(out.text, 'Waiting for your answers.');
+  assert.deepEqual(steps, [{ kind: 'ask', text: 'Who is it for?', questions: [{ question: 'Who is it for?', header: 'Audience', multi: false, options: [{ label: 'Just me (Recommended)', description: 'Small.' }, { label: 'Everyone', description: 'Open.' }] }] }]);
+  const [asked, refused, unknown] = written.map((entry) => entry.response);
+  assert.deepEqual([asked.request_id, asked.response.behavior], ['r-1', 'deny']);
+  assert.match(asked.response.message, /their answers will arrive as the next message/);
+  assert.deepEqual([refused.request_id, refused.response.behavior, refused.response.message], ['r-2', 'deny', 'That tool is not available here.']);
+  assert.deepEqual([unknown.request_id, unknown.subtype], ['r-3', 'error']);
+});
+
 test('more can be said to Claude while it works, and its answer waits until that has been taken up', async () => {
   const written = [];
   let say;

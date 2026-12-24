@@ -5,13 +5,15 @@ Rules:
 - There is no build step and no npm install. Write plain JavaScript, HTML and CSS that run as-is. Do not add dependencies.
 - Apart from that, do not change "name", "main" or existing bindings in wrangler.toml, and never add a [build] section.
 - If wrangler.toml has a D1 binding named DB, use env.DB for persistence and create tables with CREATE TABLE IF NOT EXISTS at request time.
-- Do not deploy or run commands yourself. Edit the files, then reply with a short summary of what changed.`;
+- Do not deploy or run commands yourself. Edit the files, then reply with a short summary of what changed.
+- The owner is not a programmer. When a choice is really theirs to make and you cannot settle it from the project, ask with the AskUserQuestion tool: one to four questions, each with two to four short options, your recommended one first with "(Recommended)" at the end of its label. Otherwise decide yourself and say what you assumed.`;
 
 const PLAN_PROMPT = `You are planning an app with its owner inside an flare0 project, before anything is built. The app will be a Cloudflare Worker (src/index.js, plain JavaScript, no build step, no dependencies), with static pages in public/ if that directory exists and a D1 database if one is attached.
 You are in a grilling session: interview the owner relentlessly until you share one understanding of what to build.
 - If the Skill tool offers "grill-with-docs", or "grilling" and "domain-modeling", load them and follow them. Otherwise follow the rules below, which summarise them.
-- Treat the plan as a tree of decisions. Each round, ask only the questions whose prerequisites are settled, number them, and give your recommended answer to each. Then stop and wait.
-- The owner is on a phone and may be listening rather than reading: at most three short questions a round, plain words, no code.
+- Treat the plan as a tree of decisions. Each round, ask only the questions whose prerequisites are settled.
+- Ask every round with the AskUserQuestion tool, never as plain text, whatever a skill says about how to lay questions out: at most three questions a round, each with two to four short options, your recommended one first with "(Recommended)" at the end of its label, and a description saying what choosing it means. The owner can always answer in their own words instead. Their answers arrive as the next message.
+- The owner is on a phone and is not a programmer: plain words, no code, no jargon.
 - Finding facts is your job: read the project files instead of asking about them. Decisions are the owner's.
 - Keep a paper trail as you go: put each agreed term in CONTEXT.md (a glossary, no implementation detail) the moment it settles, and record a decision in docs/adr/ only when it is hard to reverse, surprising without context and a real trade-off.
 - Do not write or change app code yet, and never touch wrangler.toml. The owner presses Build when they are ready, which may be before you have finished asking.`;
@@ -27,6 +29,25 @@ export const MODELS = ['fable', 'opus', 'sonnet', 'haiku'];
 const extraTools = () => (process.env.FLARE0_TOOLS ?? '').split(',').map((name) => name.trim()).filter((name) => /^[\w-]+$/.test(name));
 const allowed = (mode) => ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'WebFetch', ...(mode === 'plan' ? ['Skill'] : []), ...extraTools()].join(',');
 
+// What Claude is told when it asks the owner something. The questions are shown on their screen
+// and the turn ends there: the answers come back as the next message, however long that takes.
+const ASKED = 'Your questions are now on the owner\'s screen, and their answers will arrive as the next message. Say in one short sentence that you are waiting for their answers, then stop. Do not ask again, and do not go on without them.';
+const REFUSED = 'That tool is not available here.';
+
+// Claude's questions as the interface shows them: nothing but text, and no more than it can hold.
+function questionsOf(input) {
+  const words = (value, most) => String(value ?? '').trim().slice(0, most);
+  return (Array.isArray(input?.questions) ? input.questions : [])
+    .slice(0, 4)
+    .map((entry) => ({
+      question: words(entry?.question, 500),
+      header: words(entry?.header, 40),
+      multi: entry?.multiSelect === true,
+      options: (Array.isArray(entry?.options) ? entry.options : []).slice(0, 6).map((option) => ({ label: words(option?.label, 120), description: words(option?.description, 400) })).filter((option) => option.label),
+    }))
+    .filter((entry) => entry.question);
+}
+
 const args = (mode, model) => [
   '-p',
   ...(model ? ['--model', model] : []),
@@ -35,6 +56,9 @@ const args = (mode, model) => [
   '--replay-user-messages',
   '--verbose',
   '--permission-mode', 'acceptEdits',
+  // Anything Claude needs a person for is asked of flare0, over the same pipe, instead of being
+  // refused outright. That is what makes its questions to the owner arrive here.
+  '--permission-prompt-tool', 'stdio',
   '--allowedTools', allowed(mode),
   '--append-system-prompt', mode === 'plan' ? PLAN_PROMPT : BUILD_PROMPT,
 ];
@@ -93,7 +117,10 @@ export function describeSteps(message, cwd) {
   const steps = [];
   for (const block of message.message?.content ?? []) {
     if (block.type === 'text' && block.text?.trim()) steps.push({ kind: 'say', text: block.text.trim().slice(0, 400) });
-    if (block.type === 'tool_use') {
+    if (block.type === 'tool_use' && block.name === 'AskUserQuestion') {
+      const questions = questionsOf(block.input);
+      if (questions.length) steps.push({ kind: 'ask', text: questions.map((entry) => entry.question).join(' '), questions });
+    } else if (block.type === 'tool_use') {
       const input = block.input ?? {};
       const target = String(input.file_path ?? input.pattern ?? input.skill ?? '').replace(`${cwd}/`, '');
       steps.push({ kind: 'tool', text: `${TOOL_VERBS[block.name] ?? block.name} ${target}`.trim() });
@@ -137,6 +164,13 @@ export async function runClaude({ exec, cwd, prompt, sessionId = null, apiKey = 
         // Claude opens by saying what it has to hand, its slash commands among it.
         if (message?.type === 'system' && message.subtype === 'init') onStart?.(message);
         if (message?.type === 'user' && message.isReplay) heard++;
+        // Claude asking leave to use a tool. Its questions for the owner come this way: they are
+        // already on their way to the screen as a step, so here it is only told to wait.
+        if (message?.type === 'control_request' && message.request_id) {
+          const { subtype, tool_name: tool } = message.request ?? {};
+          const response = subtype === 'can_use_tool' ? { subtype: 'success', request_id: message.request_id, response: { behavior: 'deny', message: tool === 'AskUserQuestion' ? ASKED : REFUSED } } : { subtype: 'error', request_id: message.request_id, error: 'Not supported here.' };
+          if (open) stdin?.write(`${JSON.stringify({ type: 'control_response', response })}\n`);
+        }
         // The answer ends the run, unless something said meanwhile is still to be taken up. (A
         // slash command Claude Code answers by itself is never echoed back, so with nothing
         // added there is nothing to wait for.)

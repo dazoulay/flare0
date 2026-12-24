@@ -470,9 +470,11 @@ export class ProjectService {
       // The last thing Claude says is the reply itself, so it is not repeated as a step.
       if (steps.at(-1)?.kind === 'say') steps.pop();
       store.finishRun(run.id, 'success', reply.text, steps);
-      // A reply that ends by asking, or any reply while planning, is waiting on the owner.
-      const asks = mode === 'plan' || /\?\s*$/.test(reply.text ?? '');
-      if (asks || !this.#queue.get(id)?.length) this.#tell(project, asks ? 'asks' : 'done', reply.text);
+      // A reply that asks, or any reply while planning, is waiting on the owner. Questions Claude
+      // put to them outright are what the notice quotes.
+      const asked = steps.findLast((step) => step.kind === 'ask');
+      const asks = !!asked || mode === 'plan' || /\?\s*$/.test(reply.text ?? '');
+      if (asks || !this.#queue.get(id)?.length) this.#tell(project, asks ? 'asks' : 'done', asked?.questions[0].question ?? reply.text);
     } catch (err) {
       // Stopping is the owner's own doing, so it is neither a failure nor news to send them.
       if (err.stopped) store.finishRun(run.id, 'stopped', 'Stopped. Anything already changed is still in the files; say what to do next.', steps);
@@ -562,6 +564,24 @@ export class ProjectService {
   prompt(id, input) {
     const { text } = this.#checkPrompt(id, input);
     return this.#submit(id, text, text);
+  }
+
+  // The owner's answers to the questions Claude asked in its last turn, sent as their next
+  // message: [{ picked: [labels], other: 'their own words' }], one for each question in order.
+  answer(id, runId, answers) {
+    const last = this.store.listRuns(id).findLast((run) => run.kind === 'prompt' || run.kind === 'plan');
+    const asked = last?.id === runId && last.status === 'success' ? last.activity.findLast((step) => step.kind === 'ask') : null;
+    if (!asked) throw new HttpError(409, 'Those questions are no longer waiting for an answer');
+    const lines = asked.questions.map((entry, at) => {
+      const given = Array.isArray(answers) ? answers[at] : null;
+      const picked = (Array.isArray(given?.picked) ? given.picked : []).map(String).filter((label) => entry.options.some((option) => option.label === label));
+      const own = String(given?.other ?? '').trim().slice(0, 2000);
+      const said = [...(entry.multi ? picked : picked.slice(0, 1)).map((label) => label.replace(/\s*\(Recommended\)\s*$/i, '')), own].filter(Boolean).join(', ');
+      if (!said) throw new HttpError(400, 'Answer every question first');
+      return `${entry.question} → ${said}`;
+    });
+    const { text } = this.#checkPrompt(id, lines.join('\n'));
+    return this.#submit(id, text, `My answers to your questions:\n${lines.map((line) => `- ${line}`).join('\n')}`);
   }
 
   // A prompt with files for Claude to look at: [{ name, type, data }] with base64 data.

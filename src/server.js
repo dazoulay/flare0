@@ -237,6 +237,12 @@ export function createApp({ service, settings, push = null, autostart = null, st
           res.statusCode = 202;
           return run;
         }
+        if (b && c === 'answers' && method === 'POST') {
+          const body = await readJson(req);
+          const run = service.answer(b, body.run, body.answers);
+          res.statusCode = 202;
+          return run;
+        }
         if (b && c === 'stop' && method === 'POST') return service.stop(b);
         if (b && c === 'queue' && method === 'DELETE') {
           service.unqueue(b, url.searchParams.get('id'));

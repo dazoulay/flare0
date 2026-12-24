@@ -372,7 +372,10 @@ test('an idea opens a planning conversation that only builds and deploys on Buil
   assert.equal(project.phase, 'plan');
   assert.deepEqual(project.runs.map((r) => [r.kind, r.status]), [['setup', 'success'], ['plan', 'success'], ['repo', 'success']]);
   assert.equal(project.runs[1].prompt, 'A recipe box for my family');
-  assert.match(project.runs[1].output, /Q1/);
+  // Claude asked with its question tool: the questions are kept with the turn, for the screen to show.
+  const asked = project.runs[1].activity.find((step) => step.kind === 'ask');
+  assert.deepEqual(asked.questions.map((entry) => [entry.question, entry.multi, entry.options.length]), [['Who is it for?', false, 3], ['What should it do on day one?', true, 3]]);
+  assert.equal(project.runs[1].output, 'I am waiting for your answers.');
   assert.equal(project.url, null);
   assert.equal(env.state.execs.filter((e) => e.cmd === 'npx').length, 0);
   assert.match(remoteFile(env, 'recipes', 'CONTEXT.md'), /recipe box/);
@@ -382,8 +385,18 @@ test('an idea opens a planning conversation that only builds and deploys on Buil
   assert.match(plan.args.join(' '), /Read,Edit,Write,Glob,Grep,WebFetch,Skill/);
   assert.equal(plan.args[plan.args.indexOf('--model') + 1], 'haiku');
 
-  assert.equal(env.service.prompt(project.id, 'Only the family can sign in').kind, 'plan');
+  // Answers go back as the owner's next message: what they picked, and anything in their own words.
+  const planRun = project.runs[1].id;
+  assert.throws(() => env.service.answer(project.id, planRun, [{ picked: ['Just me (Recommended)'] }]), { status: 400 });
+  assert.throws(() => env.service.answer(project.id, planRun, [{ picked: ['Not an option'] }, { other: 'x' }]), { status: 400 });
+  assert.throws(() => env.service.answer(project.id, 'another-run', []), { status: 409 });
+  const answered = env.service.answer(project.id, planRun, [{ picked: ['Just me (Recommended)', 'Anyone on the internet'] }, { picked: ['Search', 'Share a link'], other: 'and print a page' }]);
+  assert.equal(answered.kind, 'plan');
+  assert.equal(answered.prompt, 'Who is it for? → Just me\nWhat should it do on day one? → Search, Share a link, and print a page');
   await env.service.idle();
+  assert.match(env.state.execs.filter((e) => e.cmd === 'claude').at(-1).input, /^My answers to your questions:\n- Who is it for\? → Just me\n- What should it do on day one\? → Search, Share a link, and print a page$/);
+  // Once answered, the same questions cannot be answered again.
+  assert.throws(() => env.service.answer(project.id, planRun, [{ picked: ['Just me (Recommended)'] }, { other: 'x' }]), { status: 409 });
   assert.equal(env.state.execs.filter((e) => e.cmd === 'npx').length, 0);
 
   const run = env.service.build(project.id);

@@ -10,6 +10,7 @@ import { architecturePanel } from './architecture.js';
 import { changesSheet, codePanel } from './code.js';
 import { costsPanel } from './costs.js';
 import { hostingPanel } from './hosting.js';
+import { askedList, questionCard } from './questions.js';
 import { securityPanel } from './security.js';
 import { takeOverCard } from './takeover.js';
 import { versionsPanel } from './versions.js';
@@ -137,8 +138,12 @@ function runElements(run, index, runs, tools, keep) {
   if (run.kind === 'prompt' || run.kind === 'plan') {
     // What was said to Claude while it worked is part of the conversation, not one of its steps.
     const all = run.activity ?? [];
-    const steps = all.filter((step) => step.kind !== 'you');
+    const steps = all.filter((step) => step.kind !== 'you' && step.kind !== 'ask');
     const said = all.filter((step) => step.kind === 'you');
+    // Questions Claude put to the owner in this turn. They wait for an answer while this is the
+    // last thing said in the conversation.
+    const ask = all.findLast((step) => step.kind === 'ask') ?? null;
+    const pending = !!ask && run.status === 'success' && tools.pending(run);
     // Before the first step Claude is reading and thinking; after that it is at work on the files.
     const waiting = run.kind === 'plan' || !steps.length ? 'Thinking' : 'Working';
     if (running) {
@@ -151,16 +156,19 @@ function runElements(run, index, runs, tools, keep) {
     }
     const before = runs.slice(0, index).findLast((entry) => entry.commit_id)?.commit_id;
     const later = runs.slice(index + 1).some((entry) => entry.commit_id && entry.commit_id !== run.commit_id);
-    return keep(`${run.id}:${run.status}:${said.length}:${steps.length}:${(run.output ?? '').length}:${run.commit_id}:${before}:${later}`, () => finishedTurn(run, steps, said, before, later, tools));
+    return keep(`${run.id}:${run.status}:${said.length}:${steps.length}:${(run.output ?? '').length}:${run.commit_id}:${before}:${later}:${pending}`, () => finishedTurn(run, steps, said, before, later, tools, ask, pending));
   }
   const label = RUN_LABEL[run.kind] ?? run.kind;
   if (running) return keep(`${run.id}:running`, () => [h('div', { class: 'note' }, pulse(label, run.started_at))]);
   return keep(`${run.id}:${run.status}:${(run.output ?? '').length}`, () => [h('div', { class: `note${failed ? ' bad' : ''}` }, failed ? `${label} failed: ${run.output}` : run.output)]);
 }
 
-function finishedTurn(run, steps, said, before, later, tools) {
+function finishedTurn(run, steps, said, before, later, tools, ask, pending) {
   const failed = run.status === 'error';
-  const reply = run.output || (failed ? 'Something went wrong.' : 'Done.');
+  // A turn that ended on questions says so with the questions themselves, not with Claude's
+  // line about waiting for them.
+  const reply = ask && !failed ? steps.findLast((step) => step.kind === 'say')?.text ?? '' : run.output || (failed ? 'Something went wrong.' : 'Done.');
+  if (ask && !failed) steps = steps.filter((step, at) => at !== steps.findLastIndex((entry) => entry.kind === 'say'));
   // While Claude works only the count of its steps climbs; afterwards they can be read under the reply.
   const work = steps.length ? h('details', {}, h('summary', {}, `${steps.length} ${steps.length === 1 ? 'step' : 'steps'}`), stepList(steps)) : null;
   // A turn that left the code somewhere new can be inspected, and returned to once later turns exist.
@@ -173,8 +181,9 @@ function finishedTurn(run, steps, said, before, later, tools) {
   return [
     h('div', { class: 'bubble user' }, speaker('You said'), run.prompt),
     ...said.map((step) => h('div', { class: 'bubble user' }, speaker('You added'), step.text)),
-    h('div', { class: `bubble ai md${failed ? ' bad' : ''}` }, speaker(failed ? 'Claude stopped with a problem' : 'Claude said'), failed ? h('p', {}, reply) : markdown(reply), work, links.length ? h('div', { class: 'turn-links' }, links) : null),
-  ];
+    h('div', { class: `bubble ai md${failed ? ' bad' : ''}` }, speaker(failed ? 'Claude stopped with a problem' : ask ? 'Claude asked' : 'Claude said'), failed ? h('p', {}, reply) : reply ? markdown(reply) : null, ask && !pending ? askedList(ask.questions) : null, ask && pending && !reply ? h('p', {}, ask.questions.length === 1 ? 'One thing to settle:' : 'A few things to settle:') : null, work, links.length ? h('div', { class: 'turn-links' }, links) : null),
+    pending ? questionCard(ask.questions, (answers) => tools.answer(run, answers)) : null,
+  ].filter(Boolean);
 }
 
 export async function projectView(id, my) {
@@ -505,7 +514,7 @@ export async function projectView(id, my) {
     }
   }
 
-  const placeholder = () => (tab === 'live' ? 'Type to the live session…' : project.busy ? 'Add to what Claude is doing…' : project.phase === 'plan' ? 'Your answer…' : 'What should it do?');
+  const placeholder = () => (tab === 'live' ? 'Type to the live session…' : project.busy ? 'Add to what Claude is doing…' : project.phase === 'plan' ? 'Or say it in your own words…' : 'What should it do?');
 
   function showTab(next) {
     // Leaving the terminal for the chat ends the live session, so what was said in it is saved
@@ -760,6 +769,9 @@ export async function projectView(id, my) {
 
   // Confirms first: rewinding changes the code, though it is saved as a new change and can be undone the same way.
   const tools = {
+    // Whether a turn's questions are still waiting: nothing has been said since, and nothing is about to be.
+    pending: (entry) => !project.busy && !(project.queued ?? []).length && project.runs.findLast((other) => other.kind === 'prompt' || other.kind === 'plan')?.id === entry.id,
+    answer: (entry, answers) => run('POST', '/answers', { run: entry.id, answers }),
     stop: () => run('POST', '/stop'),
     deploy: () => run('POST', '/deploy'),
     changes: (entry) => changesSheet(id, entry),
@@ -787,6 +799,7 @@ export async function projectView(id, my) {
         const talk = entry.kind === 'prompt' || entry.kind === 'plan';
         const label = RUN_LABEL[entry.kind] ?? entry.kind;
         if (entry.status === 'running') news.push(talk ? 'Claude is working.' : `${label}.`);
+        else if (talk && entry.status !== 'error' && (entry.activity ?? []).some((step) => step.kind === 'ask')) news.push(`Claude has ${(entry.activity.findLast((step) => step.kind === 'ask').questions.length === 1 ? 'a question' : 'questions')} for you: ${plain(entry.activity.findLast((step) => step.kind === 'ask').text).slice(0, 300)}`);
         else if (talk) news.push(`${entry.status === 'error' ? 'Claude stopped with a problem' : 'Claude replied'}: ${plain(entry.output).slice(0, 300) || 'Done.'}`);
         else news.push(entry.status === 'error' ? `${label} failed: ${plain(entry.output).slice(0, 200)}` : plain(entry.output).slice(0, 200));
       }
