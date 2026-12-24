@@ -250,7 +250,8 @@ test('a lost Claude thread restarts with a fresh session', async (t) => {
 
 test('a project that failed setup cannot be prompted or deployed', async (t) => {
   const env = await makeEnv(t);
-  mkdirSync(join(env.dataDir, 'projects', 'broken'), { recursive: true });
+  // Something is in the way of the folder projects are made in.
+  writeFileSync(join(env.dataDir, 'projects'), 'not a folder');
   const project = await ready(env, { name: 'broken' });
   assert.equal(project.status, 'error');
   await assert.rejects(env.service.insights(project.id), { status: 409 });
@@ -1127,6 +1128,62 @@ test('a project says which model is at work, how hard it thinks and how full the
   // A new chat starts empty, but the model's size is already known.
   env.service.newConversation(project.id);
   assert.deepEqual(env.service.detail(project.id).context, { model: null, used: null, window: null });
+});
+
+test('new projects are made in the chosen folder, and the ones already made stay put', async (t) => {
+  const env = await makeEnv(t);
+  const before = await ready(env, { name: 'Before' });
+  assert.equal(before.dir, join(env.dataDir, 'projects', 'before'));
+  assert.deepEqual(env.folder.status(), { path: join(env.dataDir, 'projects'), suggested: join(env.dataDir, 'projects'), chosen: false, choose: env.folder.canChoose, home: env.dataDir });
+
+  assert.throws(() => env.folder.set('apps'), { status: 400 });
+  assert.throws(() => env.folder.set(join(before.dir, 'README.md')), { status: 400 });
+  // A path from the home folder is read the way people write it.
+  assert.equal(env.folder.set('~/Desktop/flare0').path, join(env.dataDir, 'Desktop', 'flare0'));
+  assert.ok(existsSync(join(env.dataDir, 'Desktop', 'flare0')));
+  const after = await ready(env, { name: 'After' });
+  assert.equal(after.dir, join(env.dataDir, 'Desktop', 'flare0', 'after'));
+  assert.ok(existsSync(join(after.dir, 'wrangler.toml')));
+  assert.equal(env.service.detail(before.id).dir, before.dir);
+  env.service.prompt(before.id, 'Still here');
+  await env.service.idle();
+  assert.equal(env.service.detail(before.id).runs.at(-1).status, 'success');
+
+  // A folder that is already there is never moved into, whatever is in it.
+  mkdirSync(join(env.dataDir, 'Desktop', 'flare0', 'notes'));
+  writeFileSync(join(env.dataDir, 'Desktop', 'flare0', 'notes', 'mine.txt'), 'keep');
+  const notes = await ready(env, { name: 'notes' });
+  assert.deepEqual([notes.slug, notes.dir, notes.status], ['notes-2', join(env.dataDir, 'Desktop', 'flare0', 'notes-2'), 'ready']);
+
+  // The Mac's own chooser answers with a folder, or with nothing when it is cancelled.
+  assert.deepEqual(await env.folder.choose().catch((err) => err.status), env.folder.canChoose ? { path: env.state.chosenFolder } : 400);
+  env.state.chosenFolder = null;
+  if (env.folder.canChoose) assert.deepEqual(await env.folder.choose(), { path: null });
+});
+
+test('the Mac app can open at login and keep the Mac awake, both for the app to switch', async (t) => {
+  const env = await makeEnv(t, { app: true });
+  // Opening at login is asked of the app itself.
+  assert.deepEqual(await env.autostart.status(), { available: true, on: false });
+  assert.deepEqual(await env.autostart.set(true), { available: true, on: true });
+  assert.deepEqual(env.state.execs.findLast((call) => call.cmd === 'flare0-app').args, ['login-item', 'status']);
+  env.state.fail.loginItem = true;
+  await assert.rejects(env.autostart.set(false), { status: 400 });
+  assert.deepEqual(await env.autostart.status(), { available: false, on: false });
+
+  // Awake is on until it is switched off, and holds the Mac awake only while it is on.
+  const holding = () => env.state.launches.filter((entry) => entry.cmd === 'caffeinate' && !entry.stopped).length;
+  assert.deepEqual(env.awake.status(), { available: true, on: true });
+  assert.equal(holding(), 0);
+  env.awake.apply();
+  env.awake.apply();
+  assert.equal(holding(), 1);
+  assert.deepEqual(env.awake.set(false), { available: true, on: false });
+  assert.equal(holding(), 0);
+  assert.deepEqual(env.awake.set(true), { available: true, on: true });
+  assert.equal(holding(), 1);
+  // The Mac app proposes a folder a person will find again.
+  assert.equal(env.folder.status().suggested, join(env.dataDir, 'Desktop', 'flare0'));
 });
 
 test('an at sign points Claude at a file of this project, and nothing outside it', async (t) => {

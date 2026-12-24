@@ -6,10 +6,11 @@ import { announce, focusHeading, h, setTitle, toast, view } from '../dom.js';
 import { pref } from '../format.js';
 import { drawTabs } from '../home.js';
 import { nav } from '../nav.js';
+import { loadMachine, machineForm } from './machine.js';
 import { session } from '../session.js';
 
 const CHECK_MS = 1500;
-const STEPS = ['install', 'claude', 'github', 'cloudflare', 'domain'];
+const STEPS = ['install', 'claude', 'github', 'cloudflare', 'domain', 'machine'];
 
 // Pages on other sites. In the Mac app these open in the person's own browser, where they are
 // signed in; flare0's window stays on the welcome.
@@ -49,6 +50,7 @@ function current(status) {
   if (!status.github.connected) return 'github';
   if (!status.cloudflare.connected) return 'cloudflare';
   if (!status.domain.skipped && pref.get('welcome-domain', '') !== 'seen') return 'domain';
+  if (pref.get('welcome-machine', '') !== 'saved') return 'machine';
   return 'done';
 }
 
@@ -95,6 +97,8 @@ export async function welcomeView(my) {
   let status = await api('GET', '/welcome');
   if (!nav.isCurrent(my)) return;
   let drawn = null;
+  // How flare0 sits on this Mac, asked for once the last step is reached.
+  let machine = null;
 
   const act = async (method, path, body) => {
     try {
@@ -237,6 +241,22 @@ export async function welcomeView(my) {
       );
     },
 
+    machine: () => {
+      if (!machine) {
+        loadMachine().then((loaded) => {
+          machine = loaded;
+          if (nav.isCurrent(my)) draw();
+        });
+        return frame('machine', 'A few last choices', waiting('One moment…'));
+      }
+      return frame(
+        'machine',
+        'A few last choices',
+        h('p', { class: 'lead' }, 'How flare0 lives on this Mac. All of it can be changed later in Settings.'),
+        machineForm(machine, () => (pref.set('welcome-machine', 'saved'), draw())),
+      );
+    },
+
     done: () =>
       frame(
         'done',
@@ -279,7 +299,7 @@ export async function welcomeView(my) {
   // Redrawn only when what it shows has changed, so the keyboard and anything typed stay put.
   function draw() {
     const name = current(status);
-    const key = JSON.stringify([name, status.claude.install, status.claude.job, status.github.job, status.cloudflare.job, name === 'domain' || name === 'done' ? status.domain : null]);
+    const key = JSON.stringify([name, status.claude.install, status.claude.job, status.github.job, status.cloudflare.job, name === 'domain' || name === 'done' ? status.domain : null, name === 'machine' ? !!machine : null]);
     if (key === drawn) return;
     const moved = drawn !== null && JSON.parse(drawn)[0] !== name;
     drawn = key;

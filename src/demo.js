@@ -78,6 +78,9 @@ export function createFakes(root, { delayMs = 0, fresh = false } = {}) {
     claudeEdits: true,
     sessions: 0,
     held: {},
+    loginItem: false,
+    // What the pretend folder chooser answers with.
+    chosenFolder: join(root, 'Documents', 'My apps'),
   };
   const pause = () => (delayMs ? new Promise((done) => setTimeout(done, delayMs)) : null);
 
@@ -184,6 +187,14 @@ export function createFakes(root, { delayMs = 0, fresh = false } = {}) {
     if (state.hold) await state.hold;
 
     // What the Mac app's welcome asks: is Claude Code here and signed in, and fetching it.
+    // The Mac app, asked whether it opens at login.
+    if (cmd === 'flare0-app' && args[0] === 'login-item') {
+      if (state.fail.loginItem) return { code: 1, stdout: '', stderr: 'Operation not permitted' };
+      if (args[1] !== 'status') state.loginItem = args[1] === 'on';
+      return { code: 0, stdout: state.loginItem ? 'on\n' : 'off\n', stderr: '' };
+    }
+    // The Mac's folder chooser: the person picks a folder, or cancels.
+    if (cmd === 'osascript') return state.chosenFolder ? { code: 0, stdout: `${state.chosenFolder}/\n`, stderr: '' } : { code: 1, stdout: '', stderr: 'User canceled. (-128)' };
     if (cmd === 'claude' && state.claudeMissing) throw Object.assign(new Error('spawn claude ENOENT'), { code: 'ENOENT' });
     if (cmd === 'claude' && args[0] === 'auth') return { code: state.claudeSignedIn ? 0 : 1, stdout: JSON.stringify({ loggedIn: state.claudeSignedIn }), stderr: '' };
     if (cmd === 'bash') {

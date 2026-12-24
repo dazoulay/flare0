@@ -83,7 +83,7 @@ if (demo) {
   delete process.env.FLARE0_WRANGLER;
   dataDir = mkdtempSync(join(tmpdir(), 'flare0-demo-'));
   const fakes = createFakes(dataDir, { delayMs: 1500, fresh: shell });
-  runtime = createRuntime({ dataDir, fetch: fakes.fetch, exec: fakes.exec, launch: fakes.launch, repoPrefix, app: shell, home: dataDir, phoneConfirm: async () => true });
+  runtime = createRuntime({ dataDir, fetch: fakes.fetch, exec: fakes.exec, launch: fakes.launch, repoPrefix, app: shell, appProgram: shell ? 'flare0-app' : null, home: dataDir, phoneConfirm: async () => true });
   // The pretend Mac app starts with nothing connected, so its welcome has something to do.
   if (!shell) {
     await runtime.settings.saveCloudflare({ token: 'demo-token' });
@@ -95,7 +95,7 @@ if (demo) {
   // cut their Claude conversations loose, since Claude Code files those by folder.
   const before = join(homedir(), '.appflare');
   dataDir = process.env.FLARE0_DATA_DIR ?? (existsSync(before) && !existsSync(join(homedir(), '.flare0')) ? before : join(homedir(), '.flare0'));
-  runtime = createRuntime({ dataDir, previewHost, sharePreviews: tunnel, liveSessions, repoPrefix, appDomains, app: shell, skills: skillsDir, keychain: (shell && process.env.FLARE0_KEYCHAIN) || null });
+  runtime = createRuntime({ dataDir, previewHost, sharePreviews: tunnel, liveSessions, repoPrefix, appDomains, app: shell, appProgram: (shell && process.env.FLARE0_APP) || null, skills: skillsDir, keychain: (shell && process.env.FLARE0_KEYCHAIN) || null });
   await runtime.secrets.load();
 }
 
@@ -105,11 +105,12 @@ const shown = loopback ? 'localhost' : (Object.values(networkInterfaces()).flat(
 const autostart = demo || shell ? null : new Autostart({ dataDir, script: fileURLToPath(import.meta.url) });
 // "Look around" on the Mac app's first welcome screen: a demo beside this flare0, which leads back here.
 const lookAround = shell && !demo ? new LookAround({ script: fileURLToPath(import.meta.url), back: () => `http://127.0.0.1:${port}/` }) : null;
-const server = createApp({ ...runtime, autostart, password, username, openNetwork, openTunnel, publicDir, lookAround, back: (demo && process.env.FLARE0_BACK) || null });
+const server = createApp({ ...runtime, autostart: runtime.autostart ?? autostart, password, username, openNetwork, openTunnel, publicDir, lookAround, back: (demo && process.env.FLARE0_BACK) || null });
 if (runtime.phone) runtime.phone.door = server.door;
 server.listen(port, host, () => {
   console.log(`flare0 is running at http://${shown}:${port}`);
   runtime.phone?.resume();
+  runtime.awake?.apply();
   if (openNetwork && !loopback) console.log('No password is set: anyone on this network can use flare0.');
   // Projects still waiting for a GitHub repo or a first deploy catch up now, not at the next settings change.
   if (!demo) setTimeout(() => runtime.service.syncPending(), 3000);

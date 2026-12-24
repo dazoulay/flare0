@@ -91,7 +91,7 @@ function sessionStore(store, password, KEY = 'web_sessions') {
 
 // `welcome`, `phone` and `lookAround` exist only in the Mac app. `back` is set in a "look around"
 // copy: the address of the real flare0 it was started from.
-export function createApp({ service, settings, push = null, autostart = null, store = null, password = null, username = null, openNetwork = false, openTunnel = false, publicDir, welcome = null, phone = null, lookAround = null, back = null }) {
+export function createApp({ service, settings, push = null, autostart = null, awake = null, folder = null, store = null, password = null, username = null, openNetwork = false, openTunnel = false, publicDir, welcome = null, phone = null, lookAround = null, back = null }) {
   const root = resolve(publicDir);
   // A way in, and who it lets through. The first is the one flare0 was started with. The Mac app
   // can open a second for phones (see `door` below), which always asks for a password and cannot
@@ -196,9 +196,21 @@ export function createApp({ service, settings, push = null, autostart = null, st
       }
 
       // Whether flare0 starts when this computer does.
-      if (a === 'autostart' && autostart && !b) {
+      if (a === 'autostart' && autostart && mac && !b) {
         if (method === 'GET') return autostart.status();
         if (method === 'PUT') return autostart.set((await readJson(req)).on === true);
+      }
+      // Whether the Mac is kept awake while flare0 runs.
+      if (a === 'awake' && awake && mac && !b) {
+        if (method === 'GET') return awake.status();
+        if (method === 'PUT') return awake.set((await readJson(req)).on === true);
+      }
+      // The folder new projects are made in. Choosing opens the Mac's own folder chooser, on the
+      // Mac's screen, so like the rest of these it is not offered to a phone.
+      if (a === 'folder' && folder && mac) {
+        if (method === 'GET' && !b) return folder.status();
+        if (method === 'PUT' && !b) return folder.set((await readJson(req)).path);
+        if (method === 'POST' && b === 'choose' && !c) return folder.choose();
       }
 
       if (a === 'commands' && !b && method === 'GET') return service.commands();

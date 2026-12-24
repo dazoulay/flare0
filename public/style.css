@@ -154,6 +154,9 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
 label.choice { flex-direction: row; align-items: flex-start; gap: 0.7rem; padding: 0.8rem 0.95rem; border-radius: 1rem; background: var(--field); font-weight: 500; }
 label.choice input { margin-top: 0.2rem; accent-color: var(--accent); }
 label.choice small { display: block; color: var(--muted); font-weight: 400; }
+.folder-row { display: flex; gap: 0.5rem; align-items: stretch; }
+.folder-row input { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9rem; }
+.folder-row button { flex: none; }
 
 details > summary { min-height: 2.25rem; display: flex; align-items: center; list-style: none; cursor: pointer; color: var(--accent); font-size: 0.875rem; font-weight: 600; }
 details > summary::-webkit-details-marker { display: none; }

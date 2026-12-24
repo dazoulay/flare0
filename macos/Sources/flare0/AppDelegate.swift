@@ -3,7 +3,7 @@ import ServiceManagement
 
 // The life of the Mac app. Closing the window leaves flare0 running behind its menu bar icon, so
 // a build carries on; Quit stops the server, after asking if Claude is still at work.
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private let server = Server()
   private let browser = Browser()
   private var statusItem: NSStatusItem?
@@ -16,7 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     NSApp.mainMenu = mainMenu()
     statusItem = menuBarItem()
     server.onChange = { [weak self] state in self?.show(state) }
-    browser.show()
+    // Opened by the Mac starting up, flare0 stays out of the way behind its menu bar icon.
+    if !LoginItem.openedThisLaunch { browser.show() }
     server.start()
   }
 
@@ -108,14 +109,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   // Opening at login is the system's own switch for this app, the one shown in System Settings.
   @objc private func toggleAtLogin() {
     do {
-      if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register() }
+      try LoginItem.set(!LoginItem.on)
     } catch {
       let alert = NSAlert()
       alert.messageText = "flare0 could not change whether it opens at login"
       alert.informativeText = "Move flare0 to the Applications folder and try again. (\(error.localizedDescription))"
       alert.runModal()
     }
-    atLogin.state = SMAppService.mainApp.status == .enabled ? .on : .off
+    atLogin.state = LoginItem.on ? .on : .off
+  }
+
+  // The same switch is in Settings, so the tick is read again each time the menu opens.
+  func menuWillOpen(_ menu: NSMenu) {
+    atLogin.state = LoginItem.on ? .on : .off
   }
 
   private func menuBarItem() -> NSStatusItem {
@@ -127,7 +133,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     menu.addItem(.separator())
     menu.addItem(withTitle: "Open flare0", action: #selector(openWindow), keyEquivalent: "").target = self
     atLogin.target = self
-    atLogin.state = SMAppService.mainApp.status == .enabled ? .on : .off
+    atLogin.state = LoginItem.on ? .on : .off
+    menu.delegate = self
     menu.addItem(atLogin)
     if updater.available { menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "").target = self }
     menu.addItem(.separator())

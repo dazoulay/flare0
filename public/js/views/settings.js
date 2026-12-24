@@ -4,6 +4,7 @@ import { pref } from '../format.js';
 import { nav } from '../nav.js';
 import { isOn, obstacle, turnOff, turnOn } from '../push.js';
 import { session } from '../session.js';
+import { loadMachine, machineCard } from './machine.js';
 import { phoneCard } from './phone.js';
 import { signInControl } from './welcome.js';
 
@@ -165,27 +166,13 @@ export async function settingsView(my) {
   }
   drawNotices();
 
-  // Asked for apart from the rest, so a copy that cannot do it simply shows no such card.
-  const startup = h('section', { class: 'card stack', hidden: true });
-  api('GET', '/autostart')
-    .then(({ available, on }) => {
-      if (!available) return;
-      const box = h('input', { type: 'checkbox', checked: on });
-      box.addEventListener('change', async () => {
-        box.disabled = true;
-        try {
-          box.checked = (await api('PUT', '/autostart', { on: box.checked })).on;
-          toast(box.checked ? 'flare0 will start with this computer' : 'flare0 will no longer start by itself');
-        } catch (err) {
-          box.checked = !box.checked;
-          toast(err.message);
-        }
-        box.disabled = false;
-      });
-      startup.replaceChildren(
-        h('h2', {}, 'This computer'),
-        h('label', { class: 'choice' }, box, h('span', {}, 'Start when this computer starts', h('small', {}, 'Runs flare0 when you sign in to the computer it is installed on, with the settings it was started with.'))),
-      );
+  // Asked for apart from the rest, so a copy that can do none of it simply shows no such card.
+  const startup = h('div', { class: 'stack', hidden: true });
+  loadMachine()
+    .then((machine) => {
+      const card = machineCard(machine);
+      if (!card || !nav.isCurrent(my)) return;
+      startup.replaceChildren(card);
       startup.hidden = false;
     })
     .catch(() => {});

@@ -133,6 +133,8 @@ final class Server {
     env["FLARE0_SKILLS"] = resources.appendingPathComponent("skills").path
     // Secrets are kept by this program itself, asked for as `flare0 keychain …`.
     env["FLARE0_KEYCHAIN"] = Bundle.main.executablePath
+    // And so is whether it opens when the Mac starts, asked for as `flare0 login-item …`.
+    env["FLARE0_APP"] = Bundle.main.executablePath
     env["HOST"] = "127.0.0.1"
     env["PORT"] = String(port)
     env["FLARE0_SHELL"] = "1"

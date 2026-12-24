@@ -60,7 +60,7 @@ export class ProjectService {
   #live = new Map(); // run id -> steps taken so far, while Claude is still working
   #sessions = new Map(); // projects with a live session open -> when it opened; its turns and changes are saved when it ends
 
-  constructor({ store, settings, dataDir, exec, previews = null, terminals = null, terminalOffered = true, skills = null, repoPrefix = '', appDomains = [], transcriptsRoot = defaultTranscriptsRoot(), notify = null, log = console.error }) {
+  constructor({ store, settings, dataDir, exec, previews = null, terminals = null, terminalOffered = true, skills = null, folder = null, repoPrefix = '', appDomains = [], transcriptsRoot = defaultTranscriptsRoot(), notify = null, log = console.error }) {
     this.notify = notify;
     // The Mac app is for people who do not use a terminal: there, the live session is not shown at all.
     this.terminalOffered = terminalOffered;
@@ -75,11 +75,19 @@ export class ProjectService {
     this.appDomains = appDomains;
     this.transcriptsRoot = transcriptsRoot;
     this.log = log;
-    this.projectsDir = join(dataDir, 'projects');
+    // Where projects were kept before the folder could be chosen, and still are unless one is.
+    this.dataDir = dataDir;
+    this.folder = folder;
   }
 
+  // The folder new projects are made in.
+  get projectsDir() {
+    return this.folder?.current() ?? join(this.dataDir, 'projects');
+  }
+
+  // A project stays in the folder it was made in, whatever is chosen for new ones later.
   dir(project) {
-    return join(this.projectsDir, project.slug);
+    return project.dir ?? join(this.dataDir, 'projects', project.slug);
   }
 
   async idle() {
@@ -323,13 +331,15 @@ export class ProjectService {
     if (idea.length > MAX_PROMPT) throw new HttpError(400, 'That idea is too long (20,000 characters at most)');
     let slug = slugify(name);
     if (!slug) throw new HttpError(400, 'The name needs at least one letter or number');
-    // A taken name gets -2, -3 and so on rather than an error.
+    // A taken name gets -2, -3 and so on rather than an error. So does one whose folder is
+    // already there, whatever is in it: a project never moves into a folder it did not make.
     const base = { name, slug: slug.slice(0, 46).replace(/-+$/, '') };
-    for (let n = 2; this.store.getProjectBySlug(slug); n++) {
+    const folder = this.projectsDir;
+    for (let n = 2; this.store.getProjectBySlug(slug) || existsSync(join(folder, slug)); n++) {
       slug = `${base.slug}-${n}`;
       name = base.name === base.slug ? slug : `${base.name} ${n}`;
     }
-    const project = this.store.createProject({ name, slug, phase: idea ? 'plan' : 'build', wantsD1: !!database, model, dev: dev !== false });
+    const project = this.store.createProject({ name, slug, phase: idea ? 'plan' : 'build', wantsD1: !!database, model, dev: dev !== false, dir: join(folder, slug) });
     this.#background(project.id, async () => {
       if (!(await this.#setup(project))) return;
       // With an idea the project opens in a planning conversation and waits for Build before deploying.
@@ -346,7 +356,7 @@ export class ProjectService {
     const run = store.createRun(id, 'setup');
     try {
       const dir = this.dir(project);
-      await mkdir(this.projectsDir, { recursive: true });
+      await mkdir(dirname(dir), { recursive: true });
       await mkdir(dir);
       for (const [path, content] of Object.entries({ ...templateFiles({ name, slug, d1: project.wants_d1 ? { id: D1_PLACEHOLDER, name: slug } : null }), ...setupFiles({ name, skills: this.skills }) })) {
         await mkdir(dirname(join(dir, path)), { recursive: true });

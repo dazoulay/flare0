@@ -103,6 +103,9 @@ const MIGRATIONS = [
       ALTER TABLE conversations ADD COLUMN context_used INTEGER;
       ALTER TABLE conversations ADD COLUMN context_window INTEGER;
     `),
+  // Where a project's files are. Projects from before the folder could be chosen have none, and
+  // stay where they always were.
+  (db) => db.exec('ALTER TABLE projects ADD COLUMN dir TEXT'),
 ];
 
 function migrate(db) {
@@ -149,15 +152,15 @@ export class Store {
       .run(key, String(value));
   }
 
-  createProject({ name, slug, phase = 'build', wantsD1 = false, model = null, dev = true }) {
+  createProject({ name, slug, phase = 'build', wantsD1 = false, model = null, dev = true, dir = null }) {
     const id = randomUUID();
     const at = now();
     this.db
       .prepare(
-        `INSERT INTO projects (id, name, slug, status, created_at, last_worked_at, phase, wants_d1, model, dev)
-         VALUES (?, ?, ?, 'creating', ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO projects (id, name, slug, status, created_at, last_worked_at, phase, wants_d1, model, dev, dir)
+         VALUES (?, ?, ?, 'creating', ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, name, slug, at, at, phase, wantsD1 ? 1 : 0, model, dev ? 1 : 0);
+      .run(id, name, slug, at, at, phase, wantsD1 ? 1 : 0, model, dev ? 1 : 0, dir);
     this.startConversation(id);
     return this.getProject(id);
   }
