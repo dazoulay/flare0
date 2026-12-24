@@ -773,7 +773,12 @@ export async function projectView(id, my) {
     if (fresh) sayChanges();
     drawProblem();
     const drawn = (deployLabel() ?? '') + project.runs.map((entry) => entry.id + entry.status + (entry.activity ?? []).filter((step) => step.kind === 'you').length).join() + (project.queued ?? []).map((entry) => entry.id).join();
-    if (drawn !== shown && tab === 'chat') scrollPage('end');
+    if (drawn !== shown && tab === 'chat') {
+      scrollPage('end');
+      // Once more when the page has settled: the header's room and the bar's height are only
+      // measured after this drawing, and would leave the newest message partly under the bar.
+      requestAnimationFrame(() => requestAnimationFrame(() => nav.isCurrent(my) && tab === 'chat' && scrollPage('end')));
+    }
     shown = drawn;
 
     send.disabled = !ready || (tab === 'live' && !project.liveSession.available);

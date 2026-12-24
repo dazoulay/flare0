@@ -82,7 +82,7 @@ if (demo) {
   // The pretend Wrangler answers to "npx", so the copy inside the Mac app is left out of it.
   delete process.env.FLARE0_WRANGLER;
   dataDir = mkdtempSync(join(tmpdir(), 'flare0-demo-'));
-  const fakes = createFakes(dataDir, { delayMs: 1500, fresh: shell });
+  const fakes = createFakes(dataDir, { delayMs: 1500, fresh: shell, serve: true });
   runtime = createRuntime({ dataDir, fetch: fakes.fetch, exec: fakes.exec, launch: fakes.launch, repoPrefix, app: shell, appProgram: shell ? 'flare0-app' : null, home: dataDir, phoneConfirm: async () => true });
   // The pretend Mac app starts with nothing connected, so its welcome has something to do.
   if (!shell) {

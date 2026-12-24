@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { createServer } from 'node:http';
+import { dirname, extname, join, normalize } from 'node:path';
 import { spoken } from './claude.js';
 import { exec as realExec } from './util.js';
 
@@ -58,7 +59,30 @@ const DEMO_QUESTIONS = [
   },
 ];
 
-export function createFakes(root, { delayMs = 0, fresh = false } = {}) {
+const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon' };
+
+// Stands in for `wrangler dev` where a preview is to be looked at: the project's public folder,
+// served as it is. Enough for the pretend flare0 to show the app it has just "built".
+function servePublic(dir, port, host) {
+  const root = join(dir, 'public');
+  const server = createServer((req, res) => {
+    const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
+    for (const file of [join(root, path), join(root, path, 'index.html'), join(root, 'index.html')]) {
+      try {
+        const body = readFileSync(file);
+        res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store' });
+        return res.end(body);
+      } catch {}
+    }
+    res.writeHead(404).end('Not found');
+  });
+  server.on('error', () => {});
+  server.listen(port, host);
+  return server;
+}
+
+// `serve` makes previews real pages (see servePublic); tests leave it off and open no ports.
+export function createFakes(root, { delayMs = 0, fresh = false, serve = false } = {}) {
   const state = {
     workers: new Set(),
     d1: new Map(),
@@ -286,7 +310,8 @@ export function createFakes(root, { delayMs = 0, fresh = false } = {}) {
     // `end` is the command ending by itself, as a dropped tunnel does.
     const entry = { cmd, args, cwd: options.cwd, stopped: false, end: () => finish() };
     state.launches.push(entry);
-    const stop = () => ((entry.stopped = true), finish());
+    let served = null;
+    const stop = () => ((entry.stopped = true), served?.close(), served?.closeAllConnections(), finish());
     // A sign-in: says where to go in the browser, then, a moment later, has been agreed to there.
     const signIn = (says, agreed) => {
       queueMicrotask(() => options.onOutput?.(says));
@@ -308,7 +333,10 @@ export function createFakes(root, { delayMs = 0, fresh = false } = {}) {
     }
     // Phone access: a tunnel that announces its address and stays up, and the Mac kept awake.
     if (cmd === 'cloudflared') queueMicrotask(() => options.onOutput?.(args.includes('run') ? 'INF Registered tunnel connection connIndex=0' : state.fail.tunnel ? 'failed to request quick Tunnel' : 'https://demo-phone.trycloudflare.com'));
-    else if (cmd !== 'caffeinate') queueMicrotask(() => options.onOutput?.('Ready on http://localhost'));
+    else if (cmd !== 'caffeinate') {
+      if (serve && args.includes('dev')) served = servePublic(options.cwd, Number(args[args.indexOf('--port') + 1]), args[args.indexOf('--ip') + 1]);
+      queueMicrotask(() => options.onOutput?.('Ready on http://localhost'));
+    }
     return { exited, stop };
   }
 
