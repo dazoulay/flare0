@@ -142,6 +142,38 @@ test('deploy falls back to the workers.dev subdomain when Wrangler prints no URL
   assert.equal(project.url, 'https://quiet.demo.workers.dev');
 });
 
+test('a Cloudflare account with no workers.dev name is given one before the first deploy', async (t) => {
+  const env = await makeEnv(t);
+  // A brand-new account: Wrangler refuses to deploy until a name is chosen.
+  env.state.subdomain = null;
+  const first = await ready(env, { name: 'first' });
+  // The GitHub name is the one the person is already known by.
+  assert.equal(env.state.subdomain, 'demo');
+  assert.equal(first.url, 'https://first.demo.workers.dev');
+  const puts = () => env.state.calls.filter((call) => call.method === 'PUT' && call.url.endsWith('/workers/subdomain'));
+  assert.deepEqual(puts().map((call) => call.body), [{ subdomain: 'demo' }]);
+  // Once there is a name it is left alone.
+  await ready(env, { name: 'second' });
+  assert.equal(puts().length, 1);
+});
+
+test('a workers.dev name someone else has is tried again with digits, and a refusal says what to do', async (t) => {
+  const env = await makeEnv(t);
+  env.state.subdomain = null;
+  env.state.takenSubdomains = ['demo'];
+  const taken = await ready(env, { name: 'taken' });
+  assert.match(env.state.subdomain, /^demo-\d{4}$/);
+  assert.equal(taken.url, `https://taken.${env.state.subdomain}.workers.dev`);
+
+  // A sign-in that may not choose the name: the deploy fails with the way to choose one by hand.
+  env.state.subdomain = null;
+  env.state.fail.subdomain = 'Authentication error';
+  const refused = await ready(env, { name: 'refused' });
+  const run = refused.runs.find((entry) => entry.kind === 'deploy');
+  assert.equal(run.status, 'error');
+  assert.match(run.output, /no workers\.dev name yet.*Authentication error.*dash\.cloudflare\.com\/.*\/workers\/onboarding/);
+});
+
 test('prompt edits with Claude, commits, pushes, redeploys and keeps one thread per project', async (t) => {
   const env = await makeEnv(t);
   const project = await ready(env, { name: 'blog' });
@@ -1116,6 +1148,10 @@ test('a new project starts on Opus at medium effort, or on what Settings says', 
   // A project keeps what it started with, and a model named for one project wins over the default.
   assert.equal(env.service.detail(first.id).effort, 'medium');
   assert.equal((await ready(env, { name: 'Third', model: 'haiku' })).model, 'haiku');
+  // So does an effort named for one project.
+  const fourth = await ready(env, { name: 'Fourth', effort: 'xhigh' });
+  assert.deepEqual([fourth.model, fourth.effort], ['sonnet', 'xhigh']);
+  assert.throws(() => env.service.create({ name: 'Fifth', effort: 'frantic' }), { status: 400 });
   // An empty default leaves the model to Claude Code.
   env.settings.saveDefaults({ model: '' });
   assert.equal((await ready(env, { name: 'Fourth' })).model, null);

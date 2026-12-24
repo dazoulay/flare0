@@ -1,6 +1,6 @@
 #!/usr/bin/env -S node --disable-warning=ExperimentalWarning
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { homedir, networkInterfaces, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,6 +32,8 @@ Settings are environment variables; see the README.`);
 const demo = command === '--demo';
 // What the Mac app listens for on this program's output, to bring its window forward.
 const FRONT = 'flare0: bring the window forward';
+// And to look for a newer flare0, which it then offers in a window of its own.
+const UPDATES = 'flare0: check for updates';
 
 // Started by the Mac app, which adds the welcome and phone access, opens at login by its own
 // means, and keeps secrets in the Keychain.
@@ -108,7 +110,10 @@ const shown = loopback ? 'localhost' : (Object.values(networkInterfaces()).flat(
 const autostart = demo || shell ? null : new Autostart({ dataDir, script: fileURLToPath(import.meta.url) });
 // "Look around" on the Mac app's first welcome screen: a demo beside this flare0, which leads back here.
 const lookAround = shell && !demo ? new LookAround({ script: fileURLToPath(import.meta.url), back: () => `http://127.0.0.1:${port}/` }) : null;
-const server = createApp({ ...runtime, autostart: runtime.autostart ?? autostart, password, username, openNetwork, openTunnel, publicDir, lookAround, back: (demo && process.env.FLARE0_BACK) || null });
+const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+// Only a released Mac app can update itself; it says so when it starts this program.
+const updates = shell && (demo || process.env.FLARE0_UPDATES === '1') ? () => console.log(UPDATES) : null;
+const server = createApp({ ...runtime, updates, version, autostart: runtime.autostart ?? autostart, password, username, openNetwork, openTunnel, publicDir, lookAround, back: (demo && process.env.FLARE0_BACK) || null });
 if (runtime.phone) runtime.phone.door = server.door;
 server.listen(port, host, () => {
   console.log(`flare0 is running at http://${shown}:${port}`);

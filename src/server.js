@@ -92,7 +92,7 @@ function sessionStore(store, password, KEY = 'web_sessions') {
 
 // `welcome`, `phone` and `lookAround` exist only in the Mac app. `back` is set in a "look around"
 // copy: the address of the real flare0 it was started from.
-export function createApp({ service, settings, push = null, autostart = null, awake = null, folder = null, health = null, store = null, password = null, username = null, openNetwork = false, openTunnel = false, publicDir, welcome = null, phone = null, lookAround = null, back = null }) {
+export function createApp({ service, settings, updates = null, version = null, push = null, autostart = null, awake = null, folder = null, health = null, store = null, password = null, username = null, openNetwork = false, openTunnel = false, publicDir, welcome = null, phone = null, lookAround = null, back = null }) {
   const root = resolve(publicDir);
   // A way in, and who it lets through. The first is the one flare0 was started with. The Mac app
   // can open a second for phones (see `door` below), which always asks for a password and cannot
@@ -223,6 +223,13 @@ export function createApp({ service, settings, push = null, autostart = null, aw
         if (method === 'GET' && !b) return folder.status();
         if (method === 'PUT' && !b) return folder.set((await readJson(req)).path);
         if (method === 'POST' && b === 'choose' && !c) return folder.choose();
+      }
+
+      // The Mac app's own version, and a look for a newer one, which the app itself then offers.
+      if (a === 'app' && mac && !b && method === 'GET') return { version, updates: !!updates };
+      if (a === 'app' && mac && updates && b === 'update' && !c && method === 'POST') {
+        updates();
+        return { asked: true };
       }
 
       if (a === 'commands' && !b && method === 'GET') return service.commands();

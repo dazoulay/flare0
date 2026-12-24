@@ -229,6 +229,36 @@ test('an Anthropic API key stands in for signing in to Claude, and a domain on t
   assert.equal((await call('POST', '/api/welcome/finish')).data.needed, false);
 });
 
+test('the Mac app says its version and looks for a newer one when asked, on the Mac only', async (t) => {
+  const env = await makeEnv(t, { app: true });
+  const asked = [];
+  const serve = async (options) => {
+    const server = createApp({ service: env.service, settings: env.settings, store: env.store, publicDir, welcome: env.welcome, phone: env.phone, ...options });
+    await new Promise((done) => server.listen(0, '127.0.0.1', done));
+    t.after(() => new Promise((done) => (server.closeAllConnections(), server.close(done))));
+    return { server, call: caller(`http://127.0.0.1:${server.address().port}`) };
+  };
+  const { server, call } = await serve({ version: '1.2.3', updates: () => asked.push('look') });
+  assert.deepEqual((await call('GET', '/api/app')).data, { version: '1.2.3', updates: true });
+  assert.deepEqual((await call('POST', '/api/app/update')).data, { asked: true });
+  assert.deepEqual(asked, ['look']);
+
+  // A phone is not offered it: the window that would ask is on the Mac.
+  const door = await server.door({ password: () => 'open sesame', redeem: () => false });
+  t.after(() => door.close());
+  const viaDoor = caller(`http://127.0.0.1:${door.port}`);
+  const entered = await viaDoor('POST', '/api/login', { password: 'open sesame' });
+  const cookie = { Cookie: entered.headers.get('set-cookie').split(';')[0] };
+  assert.equal((await viaDoor('GET', '/api/app', undefined, cookie)).status, 404);
+  assert.equal((await viaDoor('POST', '/api/app/update', undefined, cookie)).status, 404);
+  assert.deepEqual(asked, ['look']);
+
+  // A copy built on this Mac cannot update itself, and says so.
+  const built = await serve({ version: '1.2.3' });
+  assert.deepEqual((await built.call('GET', '/api/app')).data, { version: '1.2.3', updates: false });
+  assert.equal((await built.call('POST', '/api/app/update')).status, 404);
+});
+
 test('when Claude cannot hand the browser back, the code its page shows finishes the sign-in', async (t) => {
   const { env, call } = await serveApp(t, { fresh: true });
   const status = async () => (await call('GET', '/api/welcome')).data;

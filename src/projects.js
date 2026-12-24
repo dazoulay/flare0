@@ -38,6 +38,9 @@ export function withDomain(toml, domain) {
   return section < 0 ? `${rest.replace(/\n*$/, '\n')}${line}` : `${rest.slice(0, section)}${line}${rest.slice(section)}`;
 }
 
+// Said when a new Cloudflare account has no workers.dev name and flare0 could not choose one.
+const NO_WORKERS_NAME = (accountId, why) =>
+  `Your Cloudflare account has no workers.dev name yet, which every app's first address needs, and flare0 could not choose one for you${why ? ` (${why})` : ''}. Choose one at https://dash.cloudflare.com/${accountId ?? ''}/workers/onboarding, then press Deploy again.`;
 const DOMAIN_ACCESS = (domain) =>
   `Cloudflare would not let this sign-in put the app on ${domain}. The API token needs “Workers Routes: Edit” on that domain: edit the token in Cloudflare and add a policy of type Zone for that domain with Workers Routes → Edit, or connect with Wrangler in Settings instead. Then deploy again, or remove the domain under Hosting.`;
 
@@ -324,14 +327,16 @@ export class ProjectService {
     return this.create({ ...input, name });
   }
 
-  create({ name, database = false, idea = '', model, dev = true } = {}) {
+  create({ name, database = false, idea = '', model, effort, dev = true } = {}) {
     name = String(name ?? '').trim();
     idea = String(idea ?? '').trim();
     // Not said: the model from Settings. Said and empty: whatever Claude Code itself would use.
     const defaults = this.settings.defaults();
     model = String(model ?? defaults.model).trim() || null;
+    effort = String(effort ?? '').trim() || defaults.effort;
     if (!name || name.length > 60) throw new HttpError(400, 'Give the project a name of up to 60 characters');
     if (model && !MODELS.includes(model)) throw new HttpError(400, 'Unknown model');
+    if (!EFFORTS.includes(effort)) throw new HttpError(400, 'Unknown effort');
     if (idea.length > MAX_PROMPT) throw new HttpError(400, 'That idea is too long (20,000 characters at most)');
     let slug = slugify(name);
     if (!slug) throw new HttpError(400, 'The name needs at least one letter or number');
@@ -343,7 +348,7 @@ export class ProjectService {
       slug = `${base.slug}-${n}`;
       name = base.name === base.slug ? slug : `${base.name} ${n}`;
     }
-    const project = this.store.createProject({ name, slug, phase: idea ? 'plan' : 'build', wantsD1: !!database, model, effort: defaults.effort, dev: dev !== false, dir: join(folder, slug) });
+    const project = this.store.createProject({ name, slug, phase: idea ? 'plan' : 'build', wantsD1: !!database, model, effort, dev: dev !== false, dir: join(folder, slug) });
     this.#background(project.id, async () => {
       if (!(await this.#setup(project))) return;
       // With an idea the project opens in a planning conversation and waits for Build before deploying.
@@ -448,6 +453,10 @@ export class ProjectService {
     try {
       // Recorded before deploying so a half-finished deploy is still cleaned up on delete.
       store.addResource(project.id, 'worker', project.slug, project.slug);
+      // A new Cloudflare account has no workers.dev name, and Wrangler will not deploy without
+      // one. It is taken from the GitHub name, which is how the person is already known.
+      let noName = null;
+      await conn.cf?.ensureSubdomain(conn.identity.name).catch((err) => (noName = err));
       const result = await this.exec('npx', ['--yes', 'wrangler@4', 'deploy'], {
         cwd: this.dir(project),
         timeoutMs: 5 * 60_000,
@@ -457,6 +466,7 @@ export class ProjectService {
         const output = tail(result.stderr || result.stdout);
         // The usual way a custom domain fails: the sign-in may edit Workers but not the domain.
         if (project.domain && /\/zones\/[^)\s]*workers\/routes/.test(output)) throw new Error(DOMAIN_ACCESS(project.domain));
+        if (/register a workers\.dev subdomain/i.test(output)) throw new Error(NO_WORKERS_NAME(conn.accountId, noName?.message));
         throw new Error(output);
       }
       let url = project.domain ? `https://${project.domain}` : tail(result.stdout, 20000).match(/https:\/\/[^\s]+\.workers\.dev/)?.[0];

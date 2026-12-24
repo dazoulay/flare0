@@ -21,6 +21,9 @@ export async function settingsView(my) {
   const app = !!(await session.load()).phone;
   if (!nav.isCurrent(my)) return;
   const { cloudflare, github, ai } = settings;
+  // The Mac app's own version, and whether it can look for a newer one.
+  const about = app ? await api('GET', '/app').catch(() => null) : null;
+  if (!nav.isCurrent(my)) return;
 
   const saved = (title) => {
     toast(`${title} connected`);
@@ -240,6 +243,19 @@ export async function settingsView(my) {
     ),
     card('spark', 'Claude', claudeReady, ai.mode === 'subscription' ? 'Claude subscription' : 'Anthropic API key', claudeForm),
     newProjects,
+    about?.version
+      ? h(
+          'section',
+          { class: 'card stack' },
+          h('div', { class: 'row' }, h('h2', {}, 'Updates'), h('span', { class: 'muted' }, `flare0 ${about.version}`)),
+          about.updates
+            ? [
+                h('p', { class: 'muted' }, 'flare0 looks for a newer version by itself about once a day, and asks before installing it. You can also look now.'),
+                h('button', { type: 'button', onclick: () => api('POST', '/app/update').then(() => toast('Looking for a newer flare0…'), (err) => toast(err.message)) }, 'Check for updates'),
+              ]
+            : h('p', { class: 'muted' }, 'This copy was built on this Mac, so it does not update itself.'),
+        )
+      : null,
     h('p', { class: 'muted center' }, h('button', { class: 'linkish', type: 'button', onclick: termsSheet }, 'Terms of use')),
   );
 }

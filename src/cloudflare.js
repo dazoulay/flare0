@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import { UpstreamError } from './util.js';
 
 const API = 'https://api.cloudflare.com/client/v4';
@@ -46,6 +47,10 @@ const visitorQuery = (dimension, order, limit, pagesOnly) => `query ($zone: stri
   }
 }`;
 
+// Cloudflare's numbers for: this account has no workers.dev name yet, and this name is taken.
+const NO_SUBDOMAIN = 10007;
+const SUBDOMAIN_TAKEN = 10031;
+
 export class Cloudflare {
   constructor({ token, accountId = null, fetch = globalThis.fetch }) {
     this.token = token;
@@ -75,7 +80,8 @@ export class Cloudflare {
     const { res, data } = await this.#send(method, path, body);
     if (!res.ok || data?.success === false) {
       const detail = data?.errors?.map((e) => e.message).filter(Boolean).join('; ') || `HTTP ${res.status}`;
-      throw new UpstreamError(`Cloudflare: ${detail}`, res.status);
+      // Cloudflare's own numbers for what went wrong, for the few cases told apart by them.
+      throw Object.assign(new UpstreamError(`Cloudflare: ${detail}`, res.status), { codes: (data?.errors ?? []).map((e) => e.code) });
     }
     return data?.result ?? null;
   }
@@ -175,6 +181,36 @@ export class Cloudflare {
 
   async subdomain() {
     return (await this.request('GET', `${this.#account}/workers/subdomain`))?.subdomain ?? null;
+  }
+
+  // The account's name on workers.dev, which the first address of every app hangs off:
+  // my-app.<name>.workers.dev. A Cloudflare account that has never had a Worker has none, and
+  // Wrangler will not deploy until one is chosen. Returns the name there is; where there is none,
+  // registers `wanted`, or that with a few digits after it when someone else has it.
+  async ensureSubdomain(wanted) {
+    try {
+      const have = await this.subdomain();
+      if (have) return have;
+    } catch (err) {
+      if (!err.codes?.includes(NO_SUBDOMAIN)) throw err;
+    }
+    const base = String(wanted ?? '').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50).replace(/-+$/, '') || 'flare0';
+    let last = new UpstreamError('Cloudflare: no workers.dev name could be registered', 409);
+    for (const name of [base, ...Array.from({ length: 4 }, () => `${base}-${randomInt(1000, 10_000)}`)]) {
+      try {
+        // Answers "not found" for a name that is free, which is the answer wanted here.
+        await this.request('GET', `${this.#account}/workers/subdomains/${name}`);
+      } catch (err) {
+        last = err;
+        if (err.codes?.includes(SUBDOMAIN_TAKEN)) continue;
+      }
+      try {
+        return (await this.request('PUT', `${this.#account}/workers/subdomain`, { subdomain: name }))?.subdomain ?? name;
+      } catch (err) {
+        last = err;
+      }
+    }
+    throw last;
   }
   async usage(scriptNames, since, until) {
     const { res, data } = await this.#send('POST', '/graphql', {

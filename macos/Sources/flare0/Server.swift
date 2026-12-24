@@ -18,6 +18,10 @@ final class Server {
   var onChange: ((State) -> Void)?
   /// The server asks for the window when a step the person did in their browser is over.
   var onFront: (() -> Void)?
+  /// Whether this copy can update itself, which the server is told so it can offer to look.
+  var canUpdate = false
+  /// Settings has a button that asks for a look for a newer flare0.
+  var onCheckUpdates: (() -> Void)?
 
   private var process: Process?
   private var input: Pipe?
@@ -106,7 +110,9 @@ final class Server {
     log?.write(data)
     output += String(decoding: data, as: UTF8.self)
     if output.count > 20_000 { output = String(output.suffix(10_000)) }
-    if String(decoding: data, as: UTF8.self).contains("flare0: bring the window forward") { onFront?() }
+    let said = String(decoding: data, as: UTF8.self)
+    if said.contains("flare0: bring the window forward") { onFront?() }
+    if said.contains("flare0: check for updates") { onCheckUpdates?() }
     if state == .starting, output.contains("flare0 is running at"), let url = URL(string: "http://127.0.0.1:\(port)/") {
       set(.running(url))
     }
@@ -141,6 +147,7 @@ final class Server {
     env["HOST"] = "127.0.0.1"
     env["PORT"] = String(port)
     env["FLARE0_SHELL"] = "1"
+    env["FLARE0_UPDATES"] = canUpdate ? "1" : nil
     env["FLARE0_DATA_DIR"] = dataDirectory.path
     // Phone access is switched on from the app, never inherited from whatever started it.
     for name in ["FLARE0_PASSWORD", "FLARE0_USER", "FLARE0_NO_PASSWORD", "FLARE0_TUNNEL", "FLARE0_TUNNEL_NAME", "FLARE0_TERMINAL"] { env[name] = nil }

@@ -9,7 +9,7 @@ import { exec as realExec } from './util.js';
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const ok = (result) => json({ success: true, errors: [], result });
-const cfError = (message, status) => json({ success: false, errors: [{ message }] }, status);
+const cfError = (message, status, code) => json({ success: false, errors: [{ message, ...(code ? { code } : {}) }] }, status);
 
 // In-memory stand-ins for Cloudflare, GitHub, Wrangler and Claude Code. Git stays real:
 // each fake GitHub repo is a bare repository on disk, so pushes are exercised for real.
@@ -167,7 +167,12 @@ export function createFakes(root, { delayMs = 0, fresh = false, serve = false } 
         return json({ data: { viewer: { accounts: [{ workersInvocationsAdaptive: rows }] } }, errors: null });
       }
       if (path.endsWith('/workers/scripts') && method === 'GET') return ok([...state.workers].map((id) => ({ id })));
-      if (path.endsWith('/workers/subdomain')) return ok({ subdomain: 'demo' });
+      // `subdomain: null` is a Cloudflare account that has never had a Worker: no workers.dev name yet.
+      if (path.endsWith('/workers/subdomain')) {
+        if (method === 'PUT') return state.fail.subdomain ? cfError(state.fail.subdomain, 403) : ok({ subdomain: (state.subdomain = JSON.parse(init.body).subdomain) });
+        return state.subdomain === null ? cfError('workers.dev subdomain not found', 404, 10007) : ok({ subdomain: state.subdomain ?? 'demo' });
+      }
+      if ((match = path.match(/\/workers\/subdomains\/([^/]+)$/))) return (state.takenSubdomains ?? []).includes(match[1]) ? cfError('subdomain unavailable', 409, 10031) : cfError('subdomain not found', 404, 10032);
       if ((match = path.match(/\/workers\/scripts\/([^/]+)$/)) && method === 'DELETE') {
         if (state.fail.deleteWorker) return cfError(state.fail.deleteWorker, 500);
         return state.workers.delete(match[1]) ? ok(null) : cfError('Worker not found', 404);
@@ -247,9 +252,10 @@ export function createFakes(root, { delayMs = 0, fresh = false, serve = false } 
 
     if (cmd === 'npx') {
       if (state.fail.deploy) return { code: 1, stdout: '', stderr: state.fail.deploy };
+      if (state.subdomain === null) return { code: 1, stdout: '', stderr: 'You need to register a workers.dev subdomain before publishing to workers.dev' };
       const name = readFileSync(join(options.cwd, 'wrangler.toml'), 'utf8').match(/^name = "(.+)"$/m)[1];
       state.workers.add(name);
-      const url = state.noUrlInOutput ? '' : `  https://${name}.demo.workers.dev\n`;
+      const url = state.noUrlInOutput ? '' : `  https://${name}.${state.subdomain ?? 'demo'}.workers.dev\n`;
       return { code: 0, stdout: `Uploaded ${name}\nDeployed ${name} triggers\n${url}`, stderr: '' };
     }
 

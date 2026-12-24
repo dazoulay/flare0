@@ -65,6 +65,7 @@ export async function createSheet() {
         { class: 'stack' },
         option('database', 'Add a database', 'A Cloudflare D1 database for this app', false),
         h('label', {}, 'Model', h('select', { name: 'model' }, MODELS.map(([value, label]) => h('option', { value, selected: value === (settings?.defaults?.model ?? 'opus') }, label)))),
+        h('label', {}, 'Effort', h('select', { name: 'effort' }, EFFORTS.map(([value, label]) => h('option', { value, selected: value === (settings?.defaults?.effort ?? 'medium') }, label))), h('small', { class: 'muted' }, 'How hard Claude thinks before it answers. Both can be changed later in the project.')),
       ),
     ),
     h('p', { class: 'muted' }, missing.length ? `Starts right away on this machine. Connect ${missing.join(' and ')} in Settings whenever you want it saved and online.` : 'Starts on this machine, saved to a private GitHub repo. It goes on the internet when you press Deploy.'),
@@ -73,9 +74,9 @@ export async function createSheet() {
   );
   form.addEventListener(
     'submit',
-    submitting(form, error, async ({ name, database, model }) => {
+    submitting(form, error, async ({ name, database, model, effort }) => {
       if (!name.trim() && !idea.value.trim()) throw new Error('Describe your idea, or give the project a name.');
-      const project = await api('POST', '/projects', { name, database: database === 'on', model, idea: idea.value });
+      const project = await api('POST', '/projects', { name, database: database === 'on', model, effort, idea: idea.value });
       sheet.close();
       location.hash = `project-${project.id}`;
     }),
