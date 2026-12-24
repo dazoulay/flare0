@@ -1,0 +1,13 @@
+node_modules
+.DS_Store
+*.db
+*.db-shm
+*.db-wal
+*.log
+.env
+.env.*
+
+# The Mac app: build output and downloaded tools
+macos/.build
+macos/.cache
+macos/build

@@ -1,0 +1,45 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createFakes } from '../src/demo.js';
+import { createRuntime } from '../src/runtime.js';
+
+export async function makeEnv(t, { connect = true } = {}) {
+  const dataDir = mkdtempSync(join(tmpdir(), 'flare0-test-'));
+  const fakes = createFakes(dataDir);
+  const logged = [];
+  const runtime = createRuntime({ dataDir, dbPath: ':memory:', fetch: fakes.fetch, exec: fakes.exec, launch: fakes.launch, transcriptsRoot: join(dataDir, 'claude-projects'), log: (err) => logged.push(err) });
+  // Projects default to dev mode; most tests exercise deploying, so they opt out unless they say otherwise.
+  const create = runtime.service.create.bind(runtime.service);
+  runtime.service.create = (input = {}) => create({ dev: false, ...input });
+  if (connect) {
+    await runtime.settings.saveCloudflare({ token: 'cf-secret' });
+    await runtime.settings.saveGithub({ token: 'gh-secret' });
+  }
+  t.after(async () => {
+    await runtime.service.idle();
+    runtime.previews.stopAll();
+    runtime.store.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+  return { ...runtime, ...fakes, dataDir, logged };
+}
+
+export function remoteLog(env, slug) {
+  const { path } = env.state.repos.get(slug);
+  return execFileSync('git', ['--git-dir', path, 'log', '--format=%s|%an|%ae', 'main'], { encoding: 'utf8' })
+    .trim()
+    .split('\n');
+}
+
+export function remoteFile(env, slug, file) {
+  const { path } = env.state.repos.get(slug);
+  return execFileSync('git', ['--git-dir', path, 'show', `main:${file}`], { encoding: 'utf8' });
+}
+
+export function deferred() {
+  let resolve;
+  const promise = new Promise((done) => (resolve = done));
+  return { promise, resolve };
+}

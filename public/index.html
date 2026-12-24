@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#111215" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>flare0</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/theme.js"></script>
+  </head>
+  <body>
+    <button id="skip" class="skip" type="button">Skip to content</button>
+    <aside id="side" aria-label="Projects"></aside>
+    <main id="view" tabindex="-1">
+      <!-- Shown from the first moment, until the first screen draws over it. -->
+      <div class="splash"><img src="/icon.svg" alt="" /><span>flare0</span></div>
+    </main>
+    <div class="grip side" role="separator" aria-orientation="vertical" aria-label="Width of the project list. Arrow keys resize, Enter resets" tabindex="0"></div>
+    <div class="grip chat" role="separator" aria-orientation="vertical" aria-label="Width of the chat beside the preview. Arrow keys resize, Enter resets" tabindex="0"></div>
+    <nav id="tabs" aria-label="Home" hidden></nav>
+    <dialog id="sheet"></dialog>
+    <div id="toast" aria-hidden="true" hidden></div>
+    <div id="live" class="sr" aria-live="polite" aria-atomic="true"></div>
+    <script type="module" src="/js/main.js"></script>
+  </body>
+</html>

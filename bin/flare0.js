@@ -1,0 +1,132 @@
+#!/usr/bin/env -S node --disable-warning=ExperimentalWarning
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync } from 'node:fs';
+import { homedir, networkInterfaces, tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Autostart } from '../src/autostart.js';
+import { createFakes } from '../src/demo.js';
+import { doctor } from '../src/doctor.js';
+import { createRuntime } from '../src/runtime.js';
+import { createApp } from '../src/server.js';
+import { addressIsPublic } from '../src/util.js';
+
+const command = process.argv[2];
+if (command === 'doctor') {
+  console.log('Checking this machine for what flare0 needs…\n');
+  const { ok, lines } = await doctor();
+  console.log(lines.join('\n'));
+  process.exit(ok ? 0 : 1);
+}
+if (command && !['--demo'].includes(command)) {
+  console.log(`Usage:
+  flare0           Start flare0 (http://localhost:8788)
+  flare0 doctor    Check this machine has what flare0 needs
+  flare0 --demo    Start with Cloudflare, GitHub and Claude simulated
+
+Settings are environment variables; see the README.`);
+  process.exit(['--help', '-h', 'help'].includes(command) ? 0 : 1);
+}
+
+const demo = command === '--demo';
+const host = process.env.HOST ?? '127.0.0.1';
+const port = Number(process.env.PORT ?? 8788);
+const password = process.env.FLARE0_PASSWORD || null;
+// Optional: a username to ask for along with the password.
+const username = (password && process.env.FLARE0_USER) || null;
+const loopback = ['127.0.0.1', 'localhost', '::1'].includes(host);
+
+// Running without a password on a network is allowed only when asked for by name.
+const openNetwork = !password && process.env.FLARE0_NO_PASSWORD === '1';
+
+if (!loopback && !password && !openNetwork) {
+  console.error(`Refusing to listen on ${host} without a password. Set FLARE0_PASSWORD, or FLARE0_NO_PASSWORD=1 if everyone on this network may use flare0.`);
+  process.exit(1);
+}
+
+// A tunnel gives this machine a public https address, so going without a password has to be asked
+// for by name: then the hard-to-guess address is the only thing keeping strangers out.
+// FLARE0_TUNNEL=1 opens a quick tunnel with a new random address each start. FLARE0_TUNNEL_NAME runs
+// a tunnel you created yourself with cloudflared, which keeps its own domain name.
+const tunnelName = process.env.FLARE0_TUNNEL_NAME || null;
+const tunnel = process.env.FLARE0_TUNNEL === '1' || !!tunnelName;
+if (tunnel && !password && !openNetwork) {
+  console.error('FLARE0_TUNNEL puts flare0 on a public address. Set FLARE0_PASSWORD to use it, or FLARE0_NO_PASSWORD=1 to let anyone with the link in.');
+  process.exit(1);
+}
+const openTunnel = tunnel && openNetwork;
+
+const previewHost = loopback ? '127.0.0.1' : '0.0.0.0';
+// A live session is an interactive Claude Code that can run commands on this machine, so reaching it
+// from other devices is something you switch on deliberately.
+const liveSessions = (loopback && !tunnel) || process.env.FLARE0_TERMINAL === '1';
+// GitHub repositories are named with this in front of the project name, so they group together.
+const repoPrefix = process.env.FLARE0_REPO_PREFIX ?? 'flare0-';
+// The domains offered for app addresses, the first one suggested: "apps.example,example.com".
+const appDomains = (process.env.FLARE0_DOMAINS ?? '').split(',').map((name) => name.trim().toLowerCase()).filter(Boolean);
+if (!/^[A-Za-z0-9._-]*$/.test(repoPrefix)) {
+  console.error('FLARE0_REPO_PREFIX may only contain letters, numbers, dots, dashes and underscores.');
+  process.exit(1);
+}
+let runtime;
+let dataDir;
+if (demo) {
+  dataDir = mkdtempSync(join(tmpdir(), 'flare0-demo-'));
+  const fakes = createFakes(dataDir, { delayMs: 1500 });
+  runtime = createRuntime({ dataDir, fetch: fakes.fetch, exec: fakes.exec, launch: fakes.launch, repoPrefix });
+  await runtime.settings.saveCloudflare({ token: 'demo-token' });
+  await runtime.settings.saveGithub({ token: 'demo-token' });
+  console.log(`Demo mode: Cloudflare, GitHub and Claude are simulated. Data in ${dataDir}`);
+} else {
+  // An install from before the rename keeps its data where it is: moving project folders would
+  // cut their Claude conversations loose, since Claude Code files those by folder.
+  const before = join(homedir(), '.appflare');
+  dataDir = process.env.FLARE0_DATA_DIR ?? (existsSync(before) && !existsSync(join(homedir(), '.flare0')) ? before : join(homedir(), '.flare0'));
+  runtime = createRuntime({ dataDir, previewHost, sharePreviews: tunnel, liveSessions, repoPrefix, appDomains });
+}
+
+const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
+const shown = loopback ? 'localhost' : (Object.values(networkInterfaces()).flat().find((address) => address.family === 'IPv4' && !address.internal)?.address ?? host);
+// Started by the Mac app, which opens at login by its own means and stops flare0 when it quits.
+const shell = process.env.FLARE0_SHELL === '1';
+// A demo is thrown away when it stops, so there is nothing to start again.
+const autostart = demo || shell ? null : new Autostart({ dataDir, script: fileURLToPath(import.meta.url) });
+createApp({ ...runtime, autostart, password, username, openNetwork, openTunnel, publicDir }).listen(port, host, () => {
+  console.log(`flare0 is running at http://${shown}:${port}`);
+  if (openNetwork && !loopback) console.log('No password is set: anyone on this network can use flare0.');
+  // Projects still waiting for a GitHub repo or a first deploy catch up now, not at the next settings change.
+  if (!demo) setTimeout(() => runtime.service.syncPending(), 3000);
+  if (openTunnel) console.log('WARNING: no password on a public address. Anyone who has the link can use flare0 as you.');
+});
+
+// A Cloudflare quick tunnel: a public https address with a real certificate that forwards to this
+// machine, so a phone can reach flare0 from anywhere. Needs no account.
+let tunnelProcess = null;
+if (tunnel) {
+  const target = `http://127.0.0.1:${port}`;
+  tunnelProcess = spawn('cloudflared', tunnelName ? ['tunnel', '--no-autoupdate', 'run', '--url', target, tunnelName] : ['tunnel', '--no-autoupdate', '--url', target], { stdio: ['ignore', 'ignore', 'pipe'] });
+  if (tunnelName) console.log(`Running your Cloudflare tunnel "${tunnelName}". It is reachable at the address you routed to it.`);
+  let announced = false;
+  tunnelProcess.stderr.on('data', (chunk) => {
+    const url = String(chunk).match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/)?.[0];
+    if (url && !announced) {
+      announced = true;
+      console.log('Opening a tunnel…');
+      addressIsPublic(url).then((ok) => console.log(ok ? `Secure address for your phone: ${url}` : `The tunnel address never came up: ${url}`));
+    }
+  });
+  tunnelProcess.on('error', () => console.error('Could not start the tunnel: cloudflared was not found. Run "flare0 doctor".'));
+  tunnelProcess.on('exit', (code) => {
+    if (code) console.error(`The tunnel stopped (cloudflared exited with ${code}).`);
+  });
+}
+
+function stop() {
+  tunnelProcess?.kill();
+  runtime.previews.stopAll();
+  process.exit(0);
+}
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, stop);
+// The Mac app holds the other end of standard input: when that closes the app has gone, however
+// it went, and nothing should be left running behind it.
+if (shell) process.stdin.on('end', stop).on('error', stop).resume();

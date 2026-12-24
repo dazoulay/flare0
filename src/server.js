@@ -1,0 +1,320 @@
+import http from 'node:http';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { extname, join, resolve, sep } from 'node:path';
+import { HttpError, UpstreamError } from './util.js';
+
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.webmanifest': 'application/manifest+json',
+  '.png': 'image/png',
+};
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
+const IP_ADDRESS = /^(\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:]+\])$/i;
+const COOKIE = 'flare0_session';
+const MAX_BODY = 1_000_000;
+const MAX_UPLOAD = 60_000_000; // a prompt with files attached
+const MAX_LOGIN_FAILURES = 10;
+const LOGIN_WINDOW_MS = 15 * 60_000;
+const SESSION_DAYS = 30;
+
+// Returned by a route that has already written its own response.
+const RAW = Symbol('raw');
+
+const digest = (text) => createHash('sha256').update(String(text)).digest();
+
+function send(res, status, body) {
+  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(body));
+}
+
+async function readBody(req, limit) {
+  let size = 0;
+  const chunks = [];
+  // Keep reading past the limit without storing: stopping early would reset the connection before the 413 arrives.
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size <= limit) chunks.push(chunk);
+    else if (size > limit * 20) throw new HttpError(413, 'Request body too large');
+  }
+  if (size > limit) throw new HttpError(413, 'Request body too large');
+  return Buffer.concat(chunks);
+}
+
+async function readJson(req, limit = MAX_BODY) {
+  const raw = await readBody(req, limit);
+  try {
+    const body = JSON.parse(raw.toString('utf8'));
+    if (body && typeof body === 'object' && !Array.isArray(body)) return body;
+  } catch {}
+  throw new HttpError(400, 'Expected a JSON object');
+}
+
+function sessionCookie(req) {
+  for (const part of (req.headers.cookie ?? '').split(';')) {
+    const [name, value] = part.trim().split('=');
+    if (name === COOKIE) return value;
+  }
+  return null;
+}
+
+// Signed-in devices, remembered across restarts so each one signs in once. Only a hash of each
+// cookie is stored, and changing the password signs every device out.
+function sessionStore(store, password) {
+  const KEY = 'web_sessions';
+  const owner = digest(password ?? '').toString('hex');
+  let saved = { owner, sessions: {} };
+  try {
+    const loaded = JSON.parse(store?.getSetting(KEY) ?? 'null');
+    if (loaded?.owner === owner) saved = loaded;
+  } catch {}
+  const hash = (token) => digest(token).toString('hex');
+  return {
+    has: (token) => !!token && saved.sessions[hash(token)] > Date.now(),
+    add(token) {
+      const nowMs = Date.now();
+      for (const [key, expires] of Object.entries(saved.sessions)) if (expires <= nowMs) delete saved.sessions[key];
+      saved.sessions[hash(token)] = nowMs + SESSION_DAYS * 86_400_000;
+      store?.setSetting(KEY, JSON.stringify(saved));
+    },
+  };
+}
+
+export function createApp({ service, settings, push = null, autostart = null, store = null, password = null, username = null, openNetwork = false, openTunnel = false, publicDir }) {
+  const root = resolve(publicDir);
+  const sessions = sessionStore(store, password);
+  let failures = [];
+  const authed = (req) => !password || sessions.has(sessionCookie(req));
+
+  function guard(req) {
+    const host = req.headers.host ?? '';
+    // Without a password, a web page elsewhere must not be able to reach this server through the
+    // browser (DNS rebinding). Such a page can only arrive under a domain name, so only this
+    // machine's own names are accepted, plus bare IP addresses when the network is opened up.
+    const name = host.replace(/:\d+$/, '');
+    // A tunnel opened without a password is reached under its own address, and only that kind.
+    const tunnelled = openTunnel && name.endsWith('.trycloudflare.com');
+    if (!password && !LOOPBACK.has(name) && !(openNetwork && IP_ADDRESS.test(name)) && !tunnelled) throw new HttpError(403, 'Forbidden host');
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.headers.origin) {
+      let originHost = null;
+      try {
+        originHost = new URL(req.headers.origin).host;
+      } catch {}
+      if (originHost !== host) throw new HttpError(403, 'Cross-origin request blocked');
+    }
+  }
+
+  async function login(req, res) {
+    const nowMs = Date.now();
+    failures = failures.filter((at) => nowMs - at < LOGIN_WINDOW_MS);
+    if (failures.length >= MAX_LOGIN_FAILURES) throw new HttpError(429, 'Too many attempts. Try again later.');
+    const body = await readJson(req);
+    // Both are always compared, so a wrong name takes as long to refuse as a wrong password.
+    const nameOk = !username || timingSafeEqual(digest(String(body.username ?? '').trim().toLowerCase()), digest(username.toLowerCase()));
+    const passwordOk = !!password && timingSafeEqual(digest(body.password ?? ''), digest(password));
+    if (!nameOk || !passwordOk) {
+      failures.push(nowMs);
+      throw new HttpError(401, username ? 'Wrong username or password' : 'Wrong password');
+    }
+    const token = randomBytes(32).toString('hex');
+    sessions.add(token);
+    const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+    res.setHeader('Set-Cookie', `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_DAYS * 86_400}${secure}`);
+    return { ok: true };
+  }
+
+  async function api(req, res, url) {
+    const [, , a, b, c, extra] = url.pathname.split('/');
+    const method = req.method;
+    if (extra === undefined) {
+      if (a === 'session' && method === 'GET' && !b) return { authRequired: !!password, authenticated: authed(req), username: !!(password && username) };
+      if (a === 'login' && method === 'POST' && !b) return login(req, res);
+      if (!authed(req)) throw new HttpError(401, 'Sign in required');
+
+      // Notifications for this device: what it needs to subscribe, then on, off, and a trial one.
+      if (a === 'push' && push) {
+        if (method === 'GET' && !b) return push.status();
+        if (method === 'POST' && !b) return push.subscribe((await readJson(req)).subscription);
+        if (method === 'DELETE' && !b) return push.unsubscribe((await readJson(req)).endpoint);
+        if (method === 'POST' && b === 'test' && !c) return { sent: await push.send({ kind: 'test', title: 'flare0', body: 'Notifications are working on this device.', url: '/#settings', tag: 'test' }) };
+      }
+
+      // Whether flare0 starts when this computer does.
+      if (a === 'autostart' && autostart && !b) {
+        if (method === 'GET') return autostart.status();
+        if (method === 'PUT') return autostart.set((await readJson(req)).on === true);
+      }
+
+      if (a === 'commands' && !b && method === 'GET') return service.commands();
+      if (a === 'settings') {
+        if (method === 'GET' && !b) return settings.summary();
+        if (method === 'PUT' && !c && ['cloudflare', 'github', 'ai'].includes(b)) {
+          const body = await readJson(req);
+          if (b === 'cloudflare') await settings.saveCloudflare(body);
+          else if (b === 'github') await settings.saveGithub(body);
+          else settings.saveAi(body);
+          if (b !== 'ai') service.syncPending();
+          return settings.summary();
+        }
+      }
+
+      if (a === 'projects') {
+        if (!b && method === 'GET') return service.list(url.searchParams.get('sort') === 'name' ? 'name' : 'recent');
+        if (!b && method === 'POST') {
+          const project = await service.createNamed(await readJson(req));
+          res.statusCode = 201;
+          return project;
+        }
+        if (b && !c && method === 'GET') return service.detail(b);
+        if (b && !c && method === 'PATCH') {
+          const body = await readJson(req);
+          return 'model' in body ? service.setModel(b, body.model) : service.rename(b, body.name);
+        }
+        if (b && !c && method === 'DELETE') {
+          await service.delete(b);
+          return { ok: true };
+        }
+        if (b && c === 'prompts' && method === 'POST') {
+          const body = await readJson(req, MAX_UPLOAD);
+          const run = body.files?.length ? await service.promptWithFiles(b, body.prompt, body.files) : service.prompt(b, body.prompt);
+          res.statusCode = 202;
+          return run;
+        }
+        if (b && c === 'stop' && method === 'POST') return service.stop(b);
+        if (b && c === 'queue' && method === 'DELETE') {
+          service.unqueue(b, url.searchParams.get('id'));
+          return { ok: true };
+        }
+        if (b && c === 'build' && method === 'POST') {
+          const run = service.build(b);
+          res.statusCode = 202;
+          return run;
+        }
+        if (b && c === 'dev' && method === 'PUT') return service.setDev(b, (await readJson(req)).on !== false);
+        if (b && c === 'conversations' && method === 'GET') return service.conversations(b);
+        if (b && c === 'conversations' && method === 'POST') return service.newConversation(b);
+        if (b && c === 'conversations' && method === 'PUT') return service.openConversation(b, (await readJson(req)).id);
+        if (b && c === 'domain' && method === 'GET') return service.domains(b);
+        if (b && c === 'domain' && method === 'PUT') return service.setDomain(b, (await readJson(req)).domain);
+        if (b && c === 'insights' && method === 'GET') return service.insights(b);
+        if (b && c === 'analytics' && method === 'GET') return service.analytics(b);
+        if (b && c === 'session') {
+          if (method === 'GET') return service.sessionScreen(b, { seen: url.searchParams.get('seen'), history: url.searchParams.get('history') === '1' });
+          if (method === 'POST') return service.openSession(b, await readJson(req));
+          if (method === 'PUT') {
+            await service.sessionInput(b, await readJson(req));
+            return service.sessionScreen(b);
+          }
+          if (method === 'DELETE') {
+            await service.closeSession(b);
+            return { open: false };
+          }
+        }
+        if (b && c === 'rewind' && method === 'POST') {
+          const run = service.rewind(b, (await readJson(req)).run);
+          res.statusCode = 202;
+          return run;
+        }
+        if (b && c === 'icon' && method === 'GET') {
+          // An app's icon is its author's file, not ours: served as a picture only, shut in a sandbox
+          // so that opening it directly cannot run anything as this site.
+          const { type, content } = await service.iconFile(b);
+          res.writeHead(200, { 'Content-Type': type, 'Cache-Control': url.searchParams.has('v') ? 'private, max-age=31536000, immutable' : 'no-cache', 'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'", 'X-Content-Type-Options': 'nosniff' });
+          res.end(content);
+          return RAW;
+        }
+        if (b && c === 'files' && method === 'GET') return url.searchParams.has('path') ? service.file(b, url.searchParams.get('path')) : service.files(b);
+        if (b && c === 'versions' && method === 'GET') return service.versions(b);
+        if (b && c === 'versions' && method === 'POST') {
+          const run = await service.revert(b, (await readJson(req)).version);
+          res.statusCode = 202;
+          return run;
+        }
+        if (b && c === 'changes' && method === 'GET') return service.changes(b, url.searchParams.get('run'));
+        if (b && c === 'preview' && method === 'PUT') {
+          service.dismissPreviewProblem(b);
+          return { ok: true };
+        }
+        if (b && c === 'preview' && method === 'POST') return { preview: await service.startPreview(b) };
+        if (b && c === 'preview' && method === 'DELETE') {
+          service.stopPreview(b);
+          return { preview: null };
+        }
+        if (b && c === 'deploy' && method === 'POST') {
+          service.deploy(b);
+          res.statusCode = 202;
+          return { ok: true };
+        }
+      }
+    }
+    throw new HttpError(404, 'Not found');
+  }
+
+  // The newest change among the page's files, as a short tag. The page loads its scripts and styles
+  // under /v/<tag>/, so a browser or a proxy in front (Cloudflare keeps scripts for hours whatever
+  // this server says) can hold them forever and still pick up every change at once.
+  async function assetVersion() {
+    let newest = 0;
+    for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
+      if (entry.isFile()) newest = Math.max(newest, (await stat(join(entry.parentPath, entry.name))).mtimeMs);
+    }
+    return Math.round(newest).toString(36);
+  }
+
+  async function serveStatic(req, res, url) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Method not allowed');
+    const path = url.pathname.replace(/^\/v\/[a-z0-9]+(?=\/)/, '');
+    const tagged = path !== url.pathname;
+    let file = resolve(root, `.${path === '/' ? '/index.html' : path}`);
+    if (!file.startsWith(root + sep)) throw new HttpError(403, 'Forbidden');
+    let content;
+    try {
+      content = await readFile(file);
+    } catch {
+      if (extname(file)) throw new HttpError(404, 'Not found');
+      file = resolve(root, 'index.html');
+      content = await readFile(file);
+    }
+    const page = file === resolve(root, 'index.html');
+    if (page) {
+      const tag = await assetVersion();
+      // Every script is asked for at once, not one after another as each discovers what it imports,
+      // which is most of the wait when the page opens cold through a tunnel.
+      const scripts = (await readdir(join(root, 'js'), { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile() && entry.name.endsWith('.js')).map((entry) => join(entry.parentPath, entry.name).slice(root.length).split(sep).join('/'));
+      const preloads = scripts.filter((path) => path !== '/js/main.js').map((path) => `<link rel="modulepreload" href="/v/${tag}${path}" />`).join('\n    ');
+      content = Buffer.from(String(content).replace(/(href|src)="\/(style\.css|theme\.js|js\/main\.js)"/g, `$1="/v/${tag}/$2"`).replace('</head>', `  ${preloads}\n  </head>`));
+    }
+    res.writeHead(200, {
+      'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream',
+      // The page itself is never kept, so it always names the current files.
+      'Cache-Control': page ? 'no-store' : tagged ? 'public, max-age=31536000, immutable' : 'no-cache',
+      // blob: lets the page take frames from a video being attached. On a secure address, a preview
+      // that sends itself to an http:// page (apps build redirects from the address they see, and
+      // behind a tunnel that is plain http) is taken to the https one, not shown as a blank frame.
+      'Content-Security-Policy': `default-src 'self'; media-src 'self' blob:; frame-src http: https:; frame-ancestors 'none'${req.headers['x-forwarded-proto'] === 'https' ? '; upgrade-insecure-requests' : ''}`,
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(req.method === 'HEAD' ? undefined : content);
+  }
+
+  const handler = async (req, res) => {
+    try {
+      guard(req);
+      const url = new URL(req.url, 'http://local');
+      if (url.pathname.startsWith('/api/')) {
+        const body = await api(req, res, url);
+        if (body !== RAW) send(res, res.statusCode, body);
+      } else {
+        await serveStatic(req, res, url);
+      }
+    } catch (err) {
+      const status = err instanceof HttpError ? err.status : err instanceof UpstreamError ? 502 : 500;
+      if (status === 500) console.error(err);
+      send(res, status, { error: status === 500 ? 'Internal error' : err.message });
+    }
+  };
+  return http.createServer(handler);
+}

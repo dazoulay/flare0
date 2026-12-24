@@ -1,0 +1,34 @@
+{
+  "name": "flare0",
+  "version": "0.1.0",
+  "description": "Type an idea and get a planned, built and deployed app on your own Cloudflare account, GitHub and Claude plan.",
+  "keywords": [
+    "cloudflare-workers",
+    "claude",
+    "claude-code",
+    "self-hosted",
+    "app-builder",
+    "ai"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "flare0": "bin/flare0.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "public",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning bin/flare0.js",
+    "demo": "node --disable-warning=ExperimentalWarning bin/flare0.js --demo",
+    "doctor": "node --disable-warning=ExperimentalWarning bin/flare0.js doctor",
+    "test": "node --disable-warning=ExperimentalWarning --test"
+  }
+}

@@ -1,0 +1,941 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname, extname, join, resolve, sep } from 'node:path';
+import { BUILD_PROMPT, BUILD_REQUEST, MODELS, runClaude, suggestName } from './claude.js';
+import { estimateCost } from './costs.js';
+import * as git from './git.js';
+import { inspectProject } from './inspect.js';
+import { D1_PLACEHOLDER, templateFiles } from './templates.js';
+import { Terminals } from './terminal.js';
+import { defaultTranscriptsRoot, readTurns } from './transcript.js';
+import { HttpError, slugify, tail } from './util.js';
+
+const STATS_DAYS = 30;
+const MAX_PROMPT = 20_000;
+const FILLER = new Set('a an and app application are as at be build can could create for from i in is it like make me my need of on or please simple site so that the this to tool want we web website where which will with would you'.split(' '));
+
+// One to three lowercase words joined by hyphens.
+const shortName = (text) => slugify(text).split('-').filter(Boolean).slice(0, 3).join('-');
+
+const REWOUND_NOTE = '(The code was just rewound to an earlier point in this conversation, so files may differ from what you remember. Read them again before changing anything.)';
+const ATTACHMENTS = '.flare0-attachments';
+const MAX_FILES = 8;
+const MAX_QUEUED = 10;
+const MAX_ATTACHMENT_BYTES = 25_000_000;
+const MAX_FILE_BYTES = 300_000;
+const MAX_DIFF = 200_000;
+const DOMAIN = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
+const DOMAIN_LINE = /^routes = .*# custom domain, managed by (?:flare0|Appflare)\n/m; // the old name too, for projects made before the rename
+
+// wrangler.toml with the app's own domain set, replaced or removed. The line has to sit above the
+// first [section], where top-level settings live.
+export function withDomain(toml, domain) {
+  const rest = toml.replace(DOMAIN_LINE, '');
+  if (!domain) return rest;
+  const line = `routes = [{ pattern = "${domain}", custom_domain = true }] # custom domain, managed by flare0\n`;
+  const section = rest.search(/^\[/m);
+  return section < 0 ? `${rest.replace(/\n*$/, '\n')}${line}` : `${rest.slice(0, section)}${line}${rest.slice(section)}`;
+}
+
+const DOMAIN_ACCESS = (domain) =>
+  `Cloudflare would not let this sign-in put the app on ${domain}. The API token needs “Workers Routes: Edit” on that domain: edit the token in Cloudflare and add a policy of type Zone for that domain with Workers Routes → Edit, or connect with Wrangler in Settings instead. Then deploy again, or remove the domain under Hosting.`;
+
+const ICON_TYPES = { '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' };
+const ICON_RECHECK_MS = 15_000;
+
+const COMMANDS = 'slash_commands';
+// Offered until Claude has run once and said what it really has.
+const DEFAULT_COMMANDS = ['compact', 'context', 'code-review', 'security-review', 'simplify', 'init'];
+
+export class ProjectService {
+  #busy = new Set();
+  #queue = new Map(); // prompts sent while a project was busy, waiting their turn: id -> [{ id, shown, sent }]
+  #syncAgain = new Set(); // busy projects that still need saving or deploying once they are free
+  #previewsOff = new Set(); // projects whose preview was stopped by hand, so it is not started again unasked
+  #tasks = new Set();
+  #stops = new Map(); // project id -> the switch that ends the reply Claude is working on
+  #numbers = new Map(); // commit -> its version number, worked out once
+  #talks = new Map(); // project id -> { say, steps } while Claude is working and can still be told more
+  #live = new Map(); // run id -> steps taken so far, while Claude is still working
+  #sessions = new Map(); // projects with a live session open -> when it opened; its turns and changes are saved when it ends
+
+  constructor({ store, settings, dataDir, exec, previews = null, terminals = null, repoPrefix = '', appDomains = [], transcriptsRoot = defaultTranscriptsRoot(), notify = null, log = console.error }) {
+    this.notify = notify;
+    this.store = store;
+    this.settings = settings;
+    this.exec = exec;
+    this.previews = previews;
+    this.terminals = terminals;
+    this.repoPrefix = repoPrefix;
+    this.appDomains = appDomains;
+    this.transcriptsRoot = transcriptsRoot;
+    this.log = log;
+    this.projectsDir = join(dataDir, 'projects');
+  }
+
+  dir(project) {
+    return join(this.projectsDir, project.slug);
+  }
+
+  async idle() {
+    while (this.#tasks.size) await Promise.allSettled([...this.#tasks]);
+  }
+
+  #view(project) {
+    const { head_commit: head, pushed_commit: pushed, deployed_commit: deployed, ...rest } = project;
+    return {
+      ...rest,
+      busy: this.#busy.has(project.id),
+      queued: (this.#queue.get(project.id) ?? []).map(({ id, shown }) => ({ id, prompt: shown })),
+      preview: this.previews?.status(project.id) ?? null,
+      // True when the code has moved on since it was last deployed, or last pushed to GitHub.
+      undeployed: !!(project.url && head && deployed && head !== deployed),
+      unsaved: !!(project.repo_full_name && head && pushed && head !== pushed),
+    };
+  }
+
+  #background(id, work) {
+    this.#busy.add(id);
+    const task = work()
+      .then(() => this.#noteHead(id))
+      .catch((err) => this.log(err))
+      .finally(() => {
+        this.#busy.delete(id);
+        this.#tasks.delete(task);
+        // Prompts sent in the meantime go next, one at a time, in the order they were sent.
+        this.#runQueued(id);
+        // A project that was busy when an account was connected catches up now.
+        if (this.#syncAgain.delete(id)) this.syncPending();
+      });
+    this.#tasks.add(task);
+  }
+
+  // Ends the reply Claude is working on. Messages already queued behind it go next.
+  stop(id) {
+    this.#get(id);
+    const stopper = this.#stops.get(id);
+    if (!stopper) throw new HttpError(409, 'Nothing is running that can be stopped');
+    stopper.abort();
+    return { ok: true };
+  }
+
+  // Lets the owner know, wherever they are, that a project wants them or has finished. A question
+  // is quoted from its last line, where the asking is; anything else from its first.
+  #tell(project, kind, text) {
+    if (!this.notify) return;
+    const lines = String(text ?? '').split('\n').map((line) => line.replace(/[*_`#>]/g, '').trim()).filter(Boolean);
+    const quote = (kind === 'asks' ? lines.at(-1) : lines[0])?.slice(0, 180);
+    const lead = { asks: 'Has a question', done: 'Finished', failed: 'Stopped with a problem' }[kind];
+    Promise.resolve()
+      .then(() => this.notify({ kind, title: project.name, body: quote ? `${lead}: ${quote}` : lead, url: `/#project-${project.id}`, tag: project.id }))
+      .catch((err) => this.log(err));
+  }
+
+  // Every piece of background work may have committed, so each one ends by recording where the code is.
+  async #noteHead(id) {
+    const project = this.store.getProject(id);
+    if (project?.status !== 'ready') return;
+    const head = await git.head(this.exec, this.dir(project));
+    this.store.updateProject(id, { head_commit: head });
+    // Counted before the work is reported finished, so the screen has the new number at once.
+    if (this.#numbers.get(head) == null) this.#numbers.set(head, await git.count(this.exec, this.dir(project), head).catch(() => null));
+  }
+
+  #get(id) {
+    const project = this.store.getProject(id);
+    if (!project) throw new HttpError(404, 'Project not found');
+    return project;
+  }
+
+  #available(id) {
+    const project = this.#get(id);
+    if (this.#busy.has(id)) throw new HttpError(409, 'This project is busy. Wait for the current step to finish.');
+    if (this.#sessions.has(id)) throw new HttpError(409, 'A live session is open for this project. End it first.');
+    return project;
+  }
+
+  #keepPreview(project) {
+    if (project.status !== 'ready' || this.#previewsOff.has(project.id) || !this.previews || this.previews.status(project.id)) return;
+    this.previews.start(project.id, this.dir(project)).catch((err) => this.log(err));
+  }
+
+  // The app's own icon, if its pages name one or it has a file with one of the usual names:
+  // { file, type, version }, or null. Looked for again only now and then, since lists are asked for often.
+  #icons = new Map();
+  icon(project) {
+    const known = this.#icons.get(project.id);
+    if (known && Date.now() - known.at < ICON_RECHECK_MS) return known.icon;
+    let icon = null;
+    try {
+      const pub = join(this.dir(project), 'public');
+      const inside = (href) => {
+        const file = resolve(pub, `./${href.split(/[?#]/)[0]}`);
+        return file.startsWith(pub + sep) && ICON_TYPES[extname(file).toLowerCase()] && existsSync(file) ? file : null;
+      };
+      const pages = readdirSync(pub).filter((name) => name.endsWith('.html')).sort((x, y) => (y === 'index.html') - (x === 'index.html')).slice(0, 5);
+      let file = null;
+      for (const page of pages) {
+        const links = [...readFileSync(join(pub, page), 'utf8').slice(0, 20_000).matchAll(/<link\b[^>]*>/gi)].map(([tag]) => ({ rel: tag.match(/\brel=["']([^"']*)["']/i)?.[1].toLowerCase() ?? '', href: tag.match(/\bhref=["']([^"']*)["']/i)?.[1] ?? '' }));
+        // A plain icon is drawn for small sizes; the home-screen one is the fallback.
+        for (const rel of ['icon', 'shortcut icon', 'apple-touch-icon']) file ??= links.filter((link) => link.rel === rel && link.href && !/^(https?:|data:|\/\/)/i.test(link.href)).map((link) => inside(link.href)).find(Boolean) ?? null;
+        if (file) break;
+      }
+      for (const name of ['favicon.svg', 'favicon.png', 'favicon.ico', 'icon.svg', 'icon.png']) file ??= inside(name);
+      if (file) icon = { file, type: ICON_TYPES[extname(file).toLowerCase()], version: Math.round(statSync(file).mtimeMs).toString(36) };
+    } catch {}
+    this.#icons.set(project.id, { at: Date.now(), icon });
+    return icon;
+  }
+
+  // The icon's bytes, for the route that serves it.
+  async iconFile(id) {
+    const icon = this.icon(this.#get(id));
+    if (!icon) throw new HttpError(404, 'This app has no icon');
+    return { type: icon.type, content: await readFile(icon.file) };
+  }
+
+  list(sort) {
+    // Each project carries its latest activity, which is what the Inbox sorts and labels by.
+    // `tint` is the project's place in the order they were made, which the page turns into a colour.
+    const made = this.store.listProjects().map((project) => project.id + project.created_at).sort((a, b) => a.slice(36).localeCompare(b.slice(36)));
+    return this.store.listProjects(sort).map((project) => {
+      const last = this.store.lastRun(project.id);
+      return { ...this.#view(project), icon: this.icon(project)?.version ?? null, tint: made.indexOf(project.id + project.created_at), last: last && { ...last, prompt: last.prompt?.split('\n')[0].slice(0, 140) ?? null } };
+    });
+  }
+
+  detail(id) {
+    const { github, cf } = this.settings.connections();
+    const project = this.#get(id);
+    // Every project has a local preview by default, so opening one brings its preview back after a restart.
+    this.#keepPreview(project);
+    return {
+      ...this.#view(project),
+      dir: this.dir(project),
+      liveSession: { available: !!this.terminals, open: this.#sessions.has(id), attach: Terminals.attachCommand(project) },
+      // v1 is the first saved change. Which one the code is on, and which one is on the internet.
+      versions: { current: this.#number(project, project.head_commit), live: project.url ? this.#number(project, project.deployed_commit) : null },
+      runs: this.store.listRuns(id).map((run) => (this.#live.has(run.id) ? { ...run, activity: this.#live.get(run.id) } : run)),
+      resources: this.store.listResources(id),
+      connected: { github: !!github, cloudflare: !!cf },
+    };
+  }
+
+  // Which Claude model works on this project from its next message on. Blank is Claude Code's own default.
+  setModel(id, model) {
+    this.#get(id);
+    model = String(model ?? '').trim() || null;
+    if (model && !MODELS.includes(model)) throw new HttpError(400, 'Unknown model');
+    this.store.updateProject(id, { model });
+    return this.detail(id);
+  }
+
+  // A commit's version number if it is known, and otherwise null while it is being counted, so
+  // that a screen asking again a moment later has it.
+  #number(project, commit) {
+    if (!commit) return null;
+    if (!this.#numbers.has(commit)) {
+      this.#numbers.set(commit, null);
+      git.count(this.exec, this.dir(project), commit).then((n) => this.#numbers.set(commit, n), () => this.#numbers.delete(commit));
+    }
+    return this.#numbers.get(commit);
+  }
+
+  // The slash commands Claude listed the last time it started, for the prompt box to offer.
+  commands() {
+    try {
+      const saved = JSON.parse(this.store.getSetting(COMMANDS) ?? 'null');
+      if (Array.isArray(saved) && saved.length) return saved;
+    } catch {}
+    return DEFAULT_COMMANDS;
+  }
+
+  // "@other-project" in a prompt points Claude at another of the owner's projects: where its files
+  // are, to read and learn from but not to change.
+  #mentions(id, text) {
+    const named = new Set([...text.matchAll(/(?:^|\s)@([a-z0-9][a-z0-9-]*)/g)].map((match) => match[1]));
+    if (!named.size) return text;
+    const others = this.store.listProjects().filter((project) => project.id !== id && named.has(project.slug) && project.status === 'ready');
+    if (!others.length) return text;
+    const lines = others.map((project) => `- @${project.slug} is "${project.name}". Its files are in ${this.dir(project)}${project.url ? `, and it is live at ${project.url}` : ''}.`);
+    return `${text}\n\nThis message mentions ${others.length === 1 ? 'another of my projects' : 'other projects of mine'}. Read ${others.length === 1 ? 'its' : 'their'} files with Read, Glob and Grep to answer or to borrow from; CONTEXT.md and docs/ there explain ${others.length === 1 ? 'it' : 'them'}, where they exist. Never change anything outside this project.\n${lines.join('\n')}`;
+  }
+
+  // Changes only the name shown for a project. Its folder, repository and web address were made
+  // from the first name and stay as they are, so nothing that points at them breaks.
+  rename(id, name) {
+    this.#get(id);
+    name = String(name ?? '').trim();
+    if (!name || name.length > 60) throw new HttpError(400, 'Give the project a name of up to 60 characters');
+    this.store.updateProject(id, { name });
+    return this.detail(id);
+  }
+
+  // Like create, but a blank name is filled in from the idea: by Claude, or from the idea's own words if that fails.
+  async createNamed(input = {}) {
+    if (String(input.name ?? '').trim()) return this.create(input);
+    const idea = String(input.idea ?? '').trim();
+    if (!idea) throw new HttpError(400, 'Describe your idea, or give the project a name');
+    if (idea.length > MAX_PROMPT) throw new HttpError(400, 'That idea is too long (20,000 characters at most)');
+    let name = '';
+    try {
+      await mkdir(this.projectsDir, { recursive: true });
+      name = shortName(await suggestName({ exec: this.exec, cwd: this.projectsDir, idea, apiKey: this.settings.ai().apiKey }));
+    } catch {}
+    name ||= shortName(idea.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word && !FILLER.has(word)).slice(0, 3).join('-')) || 'new-app';
+    return this.create({ ...input, name });
+  }
+
+  create({ name, database = false, idea = '', model = '', dev = true } = {}) {
+    name = String(name ?? '').trim();
+    idea = String(idea ?? '').trim();
+    model = String(model ?? '').trim() || null;
+    if (!name || name.length > 60) throw new HttpError(400, 'Give the project a name of up to 60 characters');
+    if (model && !MODELS.includes(model)) throw new HttpError(400, 'Unknown model');
+    if (idea.length > MAX_PROMPT) throw new HttpError(400, 'That idea is too long (20,000 characters at most)');
+    let slug = slugify(name);
+    if (!slug) throw new HttpError(400, 'The name needs at least one letter or number');
+    // A taken name gets -2, -3 and so on rather than an error.
+    const base = { name, slug: slug.slice(0, 46).replace(/-+$/, '') };
+    for (let n = 2; this.store.getProjectBySlug(slug); n++) {
+      slug = `${base.slug}-${n}`;
+      name = base.name === base.slug ? slug : `${base.name} ${n}`;
+    }
+    const project = this.store.createProject({ name, slug, phase: idea ? 'plan' : 'build', wantsD1: !!database, model, dev: dev !== false });
+    this.#background(project.id, async () => {
+      if (!(await this.#setup(project))) return;
+      // With an idea the project opens in a planning conversation and waits for Build before deploying.
+      if (idea) await this.#converse(project, this.store.createRun(project.id, 'plan', idea), idea, 'plan');
+      else await this.#sync(project.id, { deploy: true });
+    });
+    return this.#view(project);
+  }
+
+  // Everything here is local, so a project can start with nothing connected.
+  async #setup(project) {
+    const { store, exec } = this;
+    const { id, slug, name } = project;
+    const run = store.createRun(id, 'setup');
+    try {
+      const dir = this.dir(project);
+      await mkdir(this.projectsDir, { recursive: true });
+      await mkdir(dir);
+      for (const [path, content] of Object.entries(templateFiles({ name, slug, d1: project.wants_d1 ? { id: D1_PLACEHOLDER, name: slug } : null }))) {
+        await mkdir(dirname(join(dir, path)), { recursive: true });
+        await writeFile(join(dir, path), content);
+      }
+      await git.init(exec, dir);
+      await git.commitAll(exec, dir, 'Initial commit from flare0', this.settings.connections().identity);
+      // Where the code starts, so the first reply's changes can be told apart from it.
+      store.setRunCommit(run.id, await git.head(exec, dir));
+      store.updateProject(id, { status: 'ready' });
+      store.finishRun(run.id, 'success', 'Project created.');
+      // A local preview makes the project openable straight away, before anything is connected.
+      this.previews?.start(id, dir).catch((err) => this.log(err));
+      return true;
+    } catch (err) {
+      store.updateProject(id, { status: 'error', error: err.message });
+      store.finishRun(run.id, 'error', err.message);
+      return false;
+    }
+  }
+
+  // Brings GitHub and Cloudflare up to date with the working copy, as far as each is connected.
+  async #sync(id, { deploy = false, asked = false } = {}) {
+    const conn = this.settings.connections();
+    // A project is built and previewed on this machine, and goes on the internet only when its
+    // owner asks for that: a change never deploys itself.
+    if (this.store.getProject(id).dev && !asked) deploy = false;
+    const cloud = deploy && conn.cf ? await this.#attachCloud(this.store.getProject(id), conn) : false;
+    await this.#push(this.store.getProject(id), conn);
+    if (cloud) await this.#deploy(this.store.getProject(id), conn);
+  }
+
+  async #push(project, conn) {
+    if (!conn.github) return;
+    const { store, exec } = this;
+    const dir = this.dir(project);
+    try {
+      if (!project.repo_full_name) {
+        const repo = await conn.github.createRepo(this.repoPrefix + project.slug, `${project.name} — built with flare0`);
+        await git.addRemote(exec, dir, repo.clone_url);
+        store.updateProject(project.id, { repo_full_name: repo.full_name, repo_url: repo.html_url, clone_url: repo.clone_url });
+        store.finishRun(store.createRun(project.id, 'repo').id, 'success', `Created private repo ${repo.full_name}.`);
+      }
+      await git.push(exec, dir, await conn.githubToken());
+      store.updateProject(project.id, { pushed_commit: await git.head(exec, dir) });
+    } catch (err) {
+      store.finishRun(store.createRun(project.id, 'push').id, 'error', err.message);
+    }
+  }
+
+  // Claims the Worker name and creates the database the project asked for. False means do not deploy.
+  async #attachCloud(project, conn) {
+    const { store, exec } = this;
+    const { id, slug } = project;
+    try {
+      const resources = store.listResources(id);
+      // Deploying to a taken name would overwrite a Worker this project does not own.
+      if (!resources.some((r) => r.type === 'worker') && (await conn.cf.workerExists(slug))) {
+        throw new Error(`A Worker named "${slug}" already exists in your Cloudflare account. Delete this project and create it under a different name.`);
+      }
+      if (project.wants_d1) {
+        let d1 = resources.find((r) => r.type === 'd1');
+        if (!d1) {
+          const created = await conn.cf.createD1(slug);
+          store.addResource(id, 'd1', created.uuid, slug);
+          d1 = { cf_id: created.uuid, name: slug };
+        }
+        const file = join(this.dir(project), 'wrangler.toml');
+        const toml = await readFile(file, 'utf8');
+        if (toml.includes(D1_PLACEHOLDER)) {
+          await writeFile(file, toml.replace(D1_PLACEHOLDER, d1.cf_id));
+          await git.commitAll(exec, this.dir(project), 'Attach the D1 database', conn.identity);
+        }
+      }
+      return true;
+    } catch (err) {
+      store.finishRun(store.createRun(id, 'deploy').id, 'error', err.message);
+      return false;
+    }
+  }
+
+  async #deploy(project, conn) {
+    const { store } = this;
+    const run = store.createRun(project.id, 'deploy');
+    try {
+      // Recorded before deploying so a half-finished deploy is still cleaned up on delete.
+      store.addResource(project.id, 'worker', project.slug, project.slug);
+      const result = await this.exec('npx', ['--yes', 'wrangler@4', 'deploy'], {
+        cwd: this.dir(project),
+        timeoutMs: 5 * 60_000,
+        env: { CLOUDFLARE_API_TOKEN: conn.cfToken, CLOUDFLARE_ACCOUNT_ID: conn.accountId },
+      });
+      if (result.code !== 0) {
+        const output = tail(result.stderr || result.stdout);
+        // The usual way a custom domain fails: the sign-in may edit Workers but not the domain.
+        if (project.domain && /\/zones\/[^)\s]*workers\/routes/.test(output)) throw new Error(DOMAIN_ACCESS(project.domain));
+        throw new Error(output);
+      }
+      let url = project.domain ? `https://${project.domain}` : tail(result.stdout, 20000).match(/https:\/\/[^\s]+\.workers\.dev/)?.[0];
+      if (!url) {
+        const subdomain = await conn.cf.subdomain();
+        if (subdomain) url = `https://${project.slug}.${subdomain}.workers.dev`;
+      }
+      store.updateProject(project.id, { ...(url ? { url } : {}), deployed_commit: await git.head(this.exec, this.dir(project)) });
+      store.finishRun(run.id, 'success', url ? `Deployed to ${url}` : 'Deployed.');
+    } catch (err) {
+      const message = err.code === 'ENOENT' ? 'npx was not found. Install Node.js with npm to deploy.' : err.message;
+      store.finishRun(run.id, 'error', message);
+    }
+  }
+
+  #ready(id) {
+    const project = this.#available(id);
+    if (project.status !== 'ready') throw new HttpError(409, 'This project did not finish setting up');
+    return project;
+  }
+
+  // One turn with Claude, then save and (when building) deploy whatever it changed.
+  async #converse(project, run, text, mode) {
+    const { store, exec } = this;
+    const { id } = project;
+    const dir = this.dir(project);
+    const { apiKey } = this.settings.ai();
+    const steps = [];
+    this.#live.set(run.id, steps);
+    const stopper = new AbortController();
+    this.#stops.set(id, stopper);
+    try {
+      const sessionId = store.getProject(id).claude_session_id;
+      this.previews?.clearProblem(id);
+      // After a rewind the files no longer match what Claude remembers of this conversation.
+      const rewound = store.listRuns(id).filter((entry) => entry.id !== run.id && ['prompt', 'plan', 'rewind'].includes(entry.kind)).at(-1)?.kind === 'rewind';
+      if (rewound && sessionId) text = `${REWOUND_NOTE}\n\n${text}`;
+      const reply = await runClaude({ exec, cwd: dir, prompt: text, sessionId, apiKey, mode, model: project.model, signal: stopper.signal, onStep: (step) => steps.push(step), talk: (say) => this.#talks.set(id, { say, steps }), onStart: (start) => Array.isArray(start.slash_commands) && store.setSetting(COMMANDS, JSON.stringify(start.slash_commands.filter((name) => typeof name === 'string' && !name.startsWith('_')).slice(0, 300))) });
+      store.updateProject(id, { claude_session_id: reply.sessionId });
+      // The last thing Claude says is the reply itself, so it is not repeated as a step.
+      if (steps.at(-1)?.kind === 'say') steps.pop();
+      store.finishRun(run.id, 'success', reply.text, steps);
+      // A reply that ends by asking, or any reply while planning, is waiting on the owner.
+      const asks = mode === 'plan' || /\?\s*$/.test(reply.text ?? '');
+      if (asks || !this.#queue.get(id)?.length) this.#tell(project, asks ? 'asks' : 'done', reply.text);
+    } catch (err) {
+      // Stopping is the owner's own doing, so it is neither a failure nor news to send them.
+      if (err.stopped) store.finishRun(run.id, 'stopped', 'Stopped. Anything already changed is still in the files; say what to do next.', steps);
+      else {
+        store.finishRun(run.id, 'error', err.message, steps);
+        this.#tell(project, 'failed', err.message);
+      }
+      return;
+    } finally {
+      this.#talks.delete(id);
+      this.#stops.delete(id);
+      this.#live.delete(run.id);
+    }
+    let changed = false;
+    try {
+      changed = await git.commitAll(exec, dir, (run.prompt ?? text).split('\n')[0].slice(0, 72), this.settings.connections().identity);
+      store.setRunCommit(run.id, await git.head(exec, dir));
+    } catch (err) {
+      store.finishRun(store.createRun(id, 'push').id, 'error', err.message);
+    }
+    const current = store.getProject(id);
+    this.#keepPreview(current);
+    if (changed || !current.repo_full_name || (mode === 'build' && !current.url)) {
+      await this.#sync(id, { deploy: mode === 'build' && (changed || !current.url) });
+    }
+  }
+
+  #start(project, shown, text, mode) {
+    const run = this.store.createRun(project.id, mode === 'plan' ? 'plan' : 'prompt', shown);
+    this.store.touchProject(project.id);
+    this.#background(project.id, () => this.#converse(project, run, text, mode));
+    return run;
+  }
+
+  // A prompt may be sent while the project is busy: it then waits in the queue for its turn.
+  #checkPrompt(id, text) {
+    text = String(text ?? '').trim();
+    if (!text) throw new HttpError(400, 'Describe what you want to build or change');
+    if (text.length > MAX_PROMPT) throw new HttpError(400, 'That prompt is too long (20,000 characters at most)');
+    const waits = this.#busy.has(id);
+    const project = waits ? this.#get(id) : this.#ready(id);
+    if (project.status !== 'ready') throw new HttpError(409, 'This project did not finish setting up');
+    if ((this.#queue.get(id)?.length ?? 0) >= MAX_QUEUED) throw new HttpError(409, `${MAX_QUEUED} messages are already waiting. Let some of them run first.`);
+    return { text, project };
+  }
+
+  // Starts the turn now. While Claude is working the message goes straight to it, as it would
+  // typed into its terminal, and Claude decides when to take it up. Only when the project is busy
+  // with something else (setting up, saving, deploying) does it wait in line.
+  #submit(id, shown, sent) {
+    sent = this.#mentions(id, sent);
+    if (this.#busy.has(id)) {
+      const talking = this.#talks.get(id);
+      if (talking?.say(sent)) {
+        talking.steps.push({ kind: 'you', text: shown });
+        this.store.touchProject(id);
+        return { id: randomUUID(), prompt: shown, joined: true };
+      }
+      const entry = { id: randomUUID(), shown, sent };
+      this.#queue.set(id, [...(this.#queue.get(id) ?? []), entry]);
+      return { id: entry.id, prompt: shown, queued: true };
+    }
+    const project = this.#ready(id);
+    return this.#start(project, shown, sent, project.phase === 'plan' ? 'plan' : 'build');
+  }
+
+  #runQueued(id) {
+    const waiting = this.#queue.get(id);
+    if (!waiting?.length || this.#busy.has(id)) return;
+    const project = this.store.getProject(id);
+    // A live session has the project to itself, so the queue waits until it is ended.
+    if (!project || project.status !== 'ready') return void this.#queue.delete(id);
+    if (this.#sessions.has(id)) return;
+    const [next, ...rest] = waiting;
+    rest.length ? this.#queue.set(id, rest) : this.#queue.delete(id);
+    this.#start(project, next.shown, next.sent, project.phase === 'plan' ? 'plan' : 'build');
+  }
+
+  // Takes back a prompt that has not started yet.
+  unqueue(id, queuedId) {
+    const waiting = this.#queue.get(id) ?? [];
+    if (!waiting.some((entry) => entry.id === queuedId)) throw new HttpError(404, 'That message has already started');
+    const rest = waiting.filter((entry) => entry.id !== queuedId);
+    rest.length ? this.#queue.set(id, rest) : this.#queue.delete(id);
+  }
+
+  prompt(id, input) {
+    const { text } = this.#checkPrompt(id, input);
+    return this.#submit(id, text, text);
+  }
+
+  // A prompt with files for Claude to look at: [{ name, type, data }] with base64 data.
+  async promptWithFiles(id, input, files) {
+    const { text, project } = this.#checkPrompt(id, input);
+    const saved = await this.#saveFiles(project, files);
+    const shown = `${text}\n\n[${saved.length} ${saved.length === 1 ? 'file' : 'files'} attached: ${saved.map((file) => file.name).join(', ')}]`;
+    // Claude Code looks at a file by reading it, so the prompt says where they are.
+    const sent = `${text}\n\nI attached ${saved.length === 1 ? 'a file' : 'files'} for you to look at before answering. Read pictures, PDFs and text with the Read tool. You cannot watch a video: the pictures named after a video are frames taken from it, in order.\n${saved.map((file) => `- ${file.path}`).join('\n')}`;
+    return this.#submit(id, shown, sent);
+  }
+
+  // Attachments are kept beside the code but out of the repository, since a screenshot is not part
+  // of the app. Claude can copy one into the app when asked to use it.
+  async #saveFiles(project, files) {
+    if (!Array.isArray(files) || !files.length) throw new HttpError(400, 'No files were attached');
+    if (files.length > MAX_FILES) throw new HttpError(400, `Attach ${MAX_FILES} files at most`);
+    const dir = this.dir(project);
+    await mkdir(join(dir, ATTACHMENTS), { recursive: true });
+    const exclude = join(dir, '.git', 'info', 'exclude');
+    const excluded = await readFile(exclude, 'utf8').catch(() => '');
+    if (!excluded.includes(`${ATTACHMENTS}/`)) await writeFile(exclude, `${excluded.replace(/\n*$/, '\n')}${ATTACHMENTS}/\n`);
+    const saved = [];
+    const stamp = Date.now();
+    for (const [index, file] of files.entries()) {
+      const bytes = Buffer.from(String(file?.data ?? ''), 'base64');
+      if (!bytes.length) throw new HttpError(400, 'An attached file was empty');
+      if (bytes.length > MAX_ATTACHMENT_BYTES) throw new HttpError(400, 'Each file can be 25 MB at most');
+      // The name is only ever letters, digits, dots and dashes, so it cannot leave the folder.
+      const name = String(file?.name ?? '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[.-]+/, '').slice(-80) || 'file';
+      const path = `${ATTACHMENTS}/${stamp}-${index + 1}-${name}`;
+      await writeFile(join(dir, path), bytes);
+      saved.push({ name, path });
+    }
+    return saved;
+  }
+
+  // Puts the code back to how it was when an earlier turn finished. Nothing is lost: the rewind is
+  // saved as a new change on top, so it can itself be rewound.
+  rewind(id, runId) {
+    const project = this.#ready(id);
+    const target = this.store.listRuns(id).find((entry) => entry.id === runId);
+    if (!target?.commit_id) throw new HttpError(404, 'That point in the conversation cannot be returned to');
+    return this.#restore(project, target.commit_id, `after “${(target.prompt ?? '').split('\n')[0].slice(0, 60)}”`);
+  }
+
+  // Every saved version of the code, newest first, with where each one stands: the one in use,
+  // saved to GitHub, and the one that is live.
+  async versions(id) {
+    const project = this.#get(id);
+    if (project.status !== 'ready') throw new HttpError(409, 'This project did not finish setting up');
+    const saved = await git.log(this.exec, this.dir(project));
+    const total = saved.length ? await git.count(this.exec, this.dir(project)) : 0;
+    const pushedAt = saved.findIndex((version) => version.id === project.pushed_commit);
+    return saved.map((version, at) => ({ ...version, number: total - at, current: at === 0, onGithub: pushedAt !== -1 && at >= pushedAt, live: !!project.url && version.id === project.deployed_commit }));
+  }
+
+  // Goes back to any saved version. Like a rewind, it is saved as a new version on top.
+  async revert(id, versionId) {
+    const project = this.#ready(id);
+    const saved = await git.log(this.exec, this.dir(project));
+    const target = saved.find((version) => version.id === versionId);
+    if (!target) throw new HttpError(404, 'That version was not found');
+    if (target === saved[0]) throw new HttpError(400, 'The code is already at that version');
+    return this.#restore(this.#ready(id), target.id, `at “${target.title.slice(0, 60)}”`);
+  }
+
+  #restore(project, commit, where) {
+    const { id } = project;
+    const run = this.store.createRun(id, 'rewind');
+    this.store.touchProject(id);
+    this.#background(id, async () => {
+      const dir = this.dir(project);
+      try {
+        await git.restoreTo(this.exec, dir, commit);
+        const changed = await git.commitAll(this.exec, dir, `Go back to how it was ${where}`.slice(0, 100), this.settings.connections().identity);
+        this.store.setRunCommit(run.id, await git.head(this.exec, dir));
+        this.store.finishRun(run.id, 'success', changed ? `Code put back to how it was ${where}.` : `The code is already as it was ${where}.`);
+        if (changed) await this.#sync(id, { deploy: true });
+      } catch (err) {
+        this.store.finishRun(run.id, 'error', err.message);
+      }
+    });
+    return run;
+  }
+
+  // The project's files, for reading. Only what git tracks is listed, so nothing ignored is exposed.
+  async files(id) {
+    const project = this.#get(id);
+    if (project.status !== 'ready') throw new HttpError(409, 'This project did not finish setting up');
+    return git.files(this.exec, this.dir(project));
+  }
+
+  async file(id, path) {
+    if (!(await this.files(id)).includes(path)) throw new HttpError(404, 'File not found');
+    const bytes = await readFile(join(this.dir(this.#get(id)), path));
+    if (bytes.length > MAX_FILE_BYTES) return { path, text: null, note: 'This file is too large to show.' };
+    if (bytes.includes(0)) return { path, text: null, note: 'This file is not text.' };
+    return { path, text: bytes.toString('utf8') };
+  }
+
+  // What one turn changed, as a diff.
+  async changes(id, runId) {
+    const project = this.#get(id);
+    const run = this.store.getRun(runId);
+    if (run?.project_id !== id || !run.commit_id) throw new HttpError(404, 'No recorded changes for that turn');
+    const diff = await git.show(this.exec, this.dir(project), run.commit_id);
+    return { diff: diff.length > MAX_DIFF ? `${diff.slice(0, MAX_DIFF)}\n… (cut short)` : diff };
+  }
+
+  dismissPreviewProblem(id) {
+    this.#get(id);
+    this.previews?.clearProblem(id);
+  }
+
+  // Ends planning, whenever the owner decides, and builds what was agreed so far.
+  build(id) {
+    const project = this.#ready(id);
+    if (project.phase !== 'plan') throw new HttpError(409, 'This project is already being built');
+    this.store.updateProject(id, { phase: 'build' });
+    return this.#start({ ...project, phase: 'build' }, 'Build it', BUILD_REQUEST, 'build');
+  }
+
+  // Dev mode on: stop deploying (whatever is already live stays live). Off: go live now.
+  setDev(id, on) {
+    const project = this.#ready(id);
+    if (!on) this.settings.cloudflare();
+    this.store.updateProject(id, { dev: on ? 1 : 0 });
+    if (!on && project.phase === 'build') this.#background(id, () => this.#sync(id, { deploy: true }));
+    return this.#view(this.store.getProject(id));
+  }
+
+  // A project's conversations with Claude, newest first, marking the one in use.
+  conversations(id) {
+    const project = this.#get(id);
+    return this.store.listConversations(id).map((entry) => ({ ...entry, title: entry.title?.split('\n')[0].slice(0, 80) ?? null, current: entry.id === project.conversation_id }));
+  }
+
+  // Starts a fresh conversation: Claude begins without the earlier one's memory, but the code,
+  // CONTEXT.md and the decision records are all still there for it to read.
+  newConversation(id) {
+    const project = this.#ready(id);
+    if (!this.store.listRuns(id).some((run) => run.prompt)) return this.detail(id);
+    this.store.startConversation(id);
+    if (project.phase === 'plan') this.store.updateProject(id, { phase: 'build' });
+    return this.detail(id);
+  }
+
+  // Goes back to an earlier conversation, which Claude resumes with its memory of it.
+  openConversation(id, conversationId) {
+    this.#ready(id);
+    if (!this.store.openConversation(id, String(conversationId ?? ''))) throw new HttpError(404, 'Conversation not found');
+    return this.detail(id);
+  }
+
+  // The domains on the Cloudflare account that this app could be given an address under.
+  async domains(id) {
+    const project = this.#get(id);
+    const { cf } = this.settings.connections();
+    let zones = [];
+    try {
+      zones = cf ? await cf.zones() : [];
+    } catch {
+      // Not every API token may list domains; the address can still be typed.
+    }
+    // When this flare0 names the domains apps may use, only those are offered, the first suggested.
+    // Otherwise every domain on the account is, and the one other projects already use is suggested.
+    const { appDomains } = this;
+    if (appDomains.length) zones = zones.length ? appDomains.filter((name) => zones.includes(name)) : appDomains;
+    const inUse = this.store.listProjects().map((other) => other.domain && zones.filter((zone) => other.domain.endsWith(`.${zone}`))[0]).filter(Boolean)[0];
+    return { domain: project.domain ?? null, zones, suggested: (appDomains.length ? zones[0] : inUse) ?? null, name: project.slug };
+  }
+
+  // Gives the deployed app an address on a domain of your own (or, with nothing, takes it back to
+  // its workers.dev address). Written into wrangler.toml, so Wrangler sets up DNS and the certificate.
+  async setDomain(id, input) {
+    const project = this.#ready(id);
+    const domain = String(input ?? '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '') || null;
+    if (domain && !DOMAIN.test(domain)) throw new HttpError(400, 'Enter an address like app.example.com');
+    if (domain) {
+      const { zones } = await this.domains(id);
+      if (zones.length && !zones.some((zone) => domain === zone || domain.endsWith(`.${zone}`))) {
+        throw new HttpError(400, `${domain} is not on a domain in your Cloudflare account (${zones.join(', ')}).`);
+      }
+    }
+    if (domain === (project.domain ?? null)) return this.#view(project);
+    const dir = this.dir(project);
+    const file = join(dir, 'wrangler.toml');
+    await writeFile(file, withDomain(await readFile(file, 'utf8'), domain));
+    this.store.updateProject(id, { domain });
+    this.#background(id, async () => {
+      await git.commitAll(this.exec, dir, domain ? `Use ${domain}` : 'Go back to the workers.dev address', this.settings.connections().identity);
+      await this.#sync(id, { deploy: true });
+    });
+    return this.#view(this.store.getProject(id));
+  }
+
+  // Puts the code as it is now on the internet. The one way anything goes live.
+  deploy(id) {
+    if (this.#ready(id).phase !== 'build') throw new HttpError(409, 'There is nothing to deploy until the app has been built');
+    this.settings.cloudflare();
+    this.#background(id, () => this.#sync(id, { deploy: true, asked: true }));
+  }
+
+  // After a connection is added: save and deploy the projects that were waiting for it.
+  syncPending() {
+    const conn = this.settings.connections();
+    for (const project of this.store.listProjects()) {
+      if (this.#busy.has(project.id)) this.#syncAgain.add(project.id);
+      if (project.status !== 'ready' || this.#busy.has(project.id)) continue;
+      const deploy = !!conn.cf && !project.dev && project.phase === 'build' && !project.url;
+      if (deploy || (conn.github && !project.repo_full_name)) this.#background(project.id, () => this.#sync(project.id, { deploy }));
+    }
+  }
+
+  #terminals() {
+    if (!this.terminals) throw new HttpError(403, 'Live sessions are off. Start flare0 with FLARE0_TERMINAL=1 to allow them from other devices.');
+    return this.terminals;
+  }
+
+  // Opens the interactive Claude Code interface on this project's own conversation.
+  async openSession(id, { cols, rows } = {}) {
+    const terminals = this.#terminals();
+    const project = this.#sessions.has(id) ? this.#get(id) : this.#ready(id);
+    await terminals.start(project, {
+      dir: this.dir(project),
+      sessionId: project.claude_session_id,
+      apiKey: this.settings.ai().apiKey,
+      model: project.model,
+      systemPrompt: BUILD_PROMPT,
+      cols,
+      rows,
+    });
+    this.#noteSession(id);
+    this.store.touchProject(id);
+    return this.sessionScreen(id);
+  }
+
+  // The current screen, or the news that the session has ended (which is when its work gets saved).
+  // `seen` is the fingerprint of the screen the caller already has: an unchanged screen is not sent again.
+  async sessionScreen(id, { seen = null, history = false } = {}) {
+    const project = this.#get(id);
+    const view = this.terminals && (await this.terminals.running(project)) ? await this.terminals.screen(project) : null;
+    if (!view) {
+      this.#endSession(id);
+      return { open: false };
+    }
+    this.#noteSession(id);
+    const hash = createHash('sha1').update(JSON.stringify(view)).digest('hex').slice(0, 16);
+    return {
+      open: true,
+      hash,
+      ...(hash === seen ? {} : { screen: view.text, cursor: view.cursor }),
+      ...(history ? { history: await this.terminals.history(project) } : {}),
+    };
+  }
+
+  async sessionInput(id, { text, key, cols, rows } = {}) {
+    const project = this.#get(id);
+    const terminals = this.#terminals();
+    if (cols && rows) await terminals.resize(project, cols, rows);
+    await terminals.send(project, { text, key });
+  }
+
+  async closeSession(id) {
+    await this.#terminals().stop(this.#get(id));
+    this.#endSession(id);
+  }
+
+  // Remembers when a session opened. One found already running (after a restart, say) is dated
+  // from the last thing recorded here, so nothing said in it is missed.
+  #noteSession(id) {
+    if (this.#sessions.has(id)) return;
+    const lastRun = this.store.listRuns(id).at(-1);
+    this.#sessions.set(id, lastRun?.finished_at ?? lastRun?.started_at ?? new Date().toISOString());
+  }
+
+  // When a live session ends, what was said in it joins the Build thread, and whatever it changed
+  // is committed, pushed and (when live) deployed, like any other change.
+  #endSession(id) {
+    const since = this.#sessions.get(id);
+    if (!this.#sessions.delete(id)) return;
+    const project = this.store.getProject(id);
+    if (!project || this.#busy.has(id)) return;
+    this.#background(id, async () => {
+      await this.#importTurns(project, since).catch((err) => this.log(err));
+      const changed = await git.commitAll(this.exec, this.dir(project), 'Changes from a live session', this.settings.connections().identity);
+      if (changed) await this.#sync(id, { deploy: true });
+    });
+  }
+
+  async #importTurns(project, since) {
+    const transcript = await readTurns({ root: this.transcriptsRoot, cwd: this.dir(project), since });
+    if (!transcript) return;
+    // A session started before any prompt has a conversation of its own: Build continues it from here.
+    this.store.updateProject(project.id, { claude_session_id: transcript.sessionId });
+    for (const turn of transcript.turns) {
+      const run = this.store.createRun(project.id, 'prompt', turn.prompt);
+      this.store.finishRun(run.id, 'success', turn.reply || 'Done.', turn.steps);
+    }
+  }
+
+  startPreview(id) {
+    const project = this.#get(id);
+    if (project.status !== 'ready') throw new HttpError(409, 'This project did not finish setting up');
+    if (!this.previews) throw new HttpError(400, 'Previews are not available');
+    this.#previewsOff.delete(id);
+    return this.previews.start(id, this.dir(project));
+  }
+
+  stopPreview(id) {
+    this.#get(id);
+    this.#previewsOff.add(id);
+    this.previews?.stop(id);
+  }
+
+  // What the Architecture, Security and Costs tabs show: read from the code and from Cloudflare.
+  async insights(id) {
+    const project = this.#get(id);
+    if (project.status !== 'ready') throw new HttpError(409, 'This project did not finish setting up');
+    const insights = await inspectProject(this.dir(project), project);
+    const { cf } = this.settings.connections();
+    let usage = null;
+    if (cf && this.store.listResources(id).some((r) => r.type === 'worker')) {
+      try {
+        const until = new Date();
+        const since = new Date(until.getTime() - STATS_DAYS * 86_400_000);
+        const used = (await cf.usage([project.slug], since.toISOString(), until.toISOString()))[project.slug] ?? { requests: 0, errors: 0, cpuMs: 0 };
+        usage = { periodDays: STATS_DAYS, requests: used.requests, errors: used.errors, cpuMs: Math.round(used.cpuMs), estCostUsd: estimateCost(used) };
+      } catch (err) {
+        usage = { error: err.message };
+      }
+    }
+    return { ...insights, usage };
+  }
+
+  // How the live app is being used: its requests day by day, and, when it has an address on a
+  // domain of the owner's, who is visiting. Each half reports its own failure, since they need
+  // different permissions.
+  async analytics(id) {
+    const project = this.#get(id);
+    const { cf } = this.settings.connections();
+    if (!cf || !this.store.listResources(id).some((resource) => resource.type === 'worker')) return { traffic: null, visitors: null };
+    const until = new Date();
+    const since = new Date(until.getTime() - STATS_DAYS * 86_400_000);
+    const traffic = cf.traffic(project.slug, since.toISOString(), until.toISOString()).then(
+      (days) => ({ periodDays: STATS_DAYS, days: days.map((day) => ({ ...day, cpuMs: Math.round(day.cpuMs) })), requests: days.reduce((sum, day) => sum + day.requests, 0), errors: days.reduce((sum, day) => sum + day.errors, 0), cpuMs: Math.round(days.reduce((sum, day) => sum + day.cpuMs, 0)) }),
+      (err) => ({ error: err.message }),
+    );
+    // Visitor numbers come from the domain, so an app on its workers.dev address has none.
+    const live = project.domain && project.url === `https://${project.domain}`;
+    const visitors = !live
+      ? null
+      : cf.visitors(project.domain, STATS_DAYS).then(
+          (seen) => ({ ...seen, domain: project.domain, visits: seen.days.reduce((sum, day) => sum + day.visits, 0), requests: seen.days.reduce((sum, day) => sum + day.requests, 0) }),
+          (err) => ({ error: err.message }),
+        );
+    return { traffic: await traffic, visitors: await visitors };
+  }
+
+  async delete(id) {
+    const project = this.#available(id);
+    const order = { worker: 0, d1: 1 };
+    const resources = this.store.listResources(id).sort((a, b) => order[a.type] - order[b.type]);
+    this.#busy.add(id);
+    try {
+      if (resources.length) {
+        const cf = this.settings.cloudflare();
+        for (const resource of resources) {
+          try {
+            if (resource.type === 'worker') await cf.deleteWorker(resource.cf_id);
+            else await cf.deleteD1(resource.cf_id);
+          } catch (err) {
+            throw new HttpError(502, `Could not delete the ${resource.type} "${resource.name}": ${err.message}. The project was kept so you can retry.`);
+          }
+          this.store.removeResource(resource.id);
+        }
+      }
+      this.previews?.stop(id);
+      await this.terminals?.stop(project);
+      this.#queue.delete(id);
+      this.#sessions.delete(id);
+      await rm(this.dir(project), { recursive: true, force: true });
+      this.store.deleteProject(id);
+    } finally {
+      this.#busy.delete(id);
+    }
+  }
+}

@@ -1,0 +1,75 @@
+async function git(exec, cwd, args, env) {
+  const result = await exec('git', args, { cwd, env });
+  if (result.code !== 0) {
+    throw new Error(`git ${args[0]} failed: ${(result.stderr || result.stdout).trim()}`);
+  }
+  return result.stdout;
+}
+
+export async function init(exec, dir) {
+  await git(exec, dir, ['init', '-b', 'main']);
+}
+
+export async function commitAll(exec, dir, message, identity) {
+  await git(exec, dir, ['add', '-A']);
+  const status = await git(exec, dir, ['status', '--porcelain']);
+  if (!status.trim()) return false;
+  // A headless server cannot answer a signing prompt, so these commits are unsigned.
+  await git(exec, dir, ['commit', '--no-gpg-sign', '-m', message], {
+    GIT_AUTHOR_NAME: identity.name,
+    GIT_AUTHOR_EMAIL: identity.email,
+    GIT_COMMITTER_NAME: identity.name,
+    GIT_COMMITTER_EMAIL: identity.email,
+  });
+  return true;
+}
+
+// The commit the working copy is on.
+export async function head(exec, dir) {
+  return (await git(exec, dir, ['rev-parse', 'HEAD'])).trim();
+}
+
+// How many saved changes lead up to a commit, itself included: its version number.
+export async function count(exec, dir, commit = 'HEAD') {
+  return Number((await git(exec, dir, ['rev-list', '--count', commit])).trim());
+}
+
+// Makes the working copy match an earlier commit exactly, files added since included. History is
+// kept: the caller commits the result as a new change.
+export async function restoreTo(exec, dir, commit) {
+  await git(exec, dir, ['restore', '--source', commit, '--staged', '--worktree', '--', '.']);
+}
+
+// The saved changes, newest first: [{ id, title, at }].
+export async function log(exec, dir, limit = 200) {
+  const out = await git(exec, dir, ['log', '-n', String(limit), '--format=%H%x1f%s%x1f%cI%x1e']);
+  return out.split('\x1e').map((entry) => entry.trim()).filter(Boolean).map((entry) => {
+    const [id, title, at] = entry.split('\x1f');
+    return { id, title, at };
+  });
+}
+
+// Every file git tracks, as paths from the project root.
+export async function files(exec, dir) {
+  return (await git(exec, dir, ['ls-files', '-z'])).split('\0').filter(Boolean);
+}
+
+// What one commit changed, as a unified diff.
+export async function show(exec, dir, commit) {
+  return git(exec, dir, ['show', '--format=', '--no-color', '--patch', commit]);
+}
+
+export async function addRemote(exec, dir, url) {
+  await git(exec, dir, ['remote', 'add', 'origin', url]);
+}
+
+export async function push(exec, dir, token) {
+  const basic = Buffer.from(`x-access-token:${token}`).toString('base64');
+  // Passed through the environment so the token never lands in .git/config or the process list.
+  await git(exec, dir, ['push', '-u', 'origin', 'main'], {
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader',
+    GIT_CONFIG_VALUE_0: `Authorization: Basic ${basic}`,
+  });
+}

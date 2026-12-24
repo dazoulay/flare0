@@ -1,0 +1,1037 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { deferred, makeEnv, remoteFile, remoteLog } from './helpers.js';
+
+async function ready(env, input) {
+  const project = env.service.create(input);
+  await env.service.idle();
+  return env.service.detail(project.id);
+}
+
+test('create provisions a private repo, pushes the template and deploys a Worker', async (t) => {
+  const env = await makeEnv(t);
+  const created = env.service.create({ name: 'My Shop' });
+  assert.equal(created.status, 'creating');
+  assert.equal(created.busy, true);
+  await env.service.idle();
+
+  const project = env.service.detail(created.id);
+  assert.equal(project.status, 'ready');
+  assert.equal(project.busy, false);
+  assert.equal(project.slug, 'my-shop');
+  assert.equal(project.repo_url, 'https://github.com/demo/my-shop');
+  assert.equal(project.url, 'https://my-shop.demo.workers.dev');
+  assert.deepEqual(project.runs.map((r) => [r.kind, r.status]), [['setup', 'success'], ['repo', 'success'], ['deploy', 'success']]);
+  assert.deepEqual(project.resources.map((r) => [r.type, r.cf_id]), [['worker', 'my-shop']]);
+
+  assert.equal(env.state.repos.get('my-shop').private, true);
+  assert.deepEqual(remoteLog(env, 'my-shop'), ['Initial commit from flare0|demo|1+demo@users.noreply.github.com']);
+  assert.match(remoteFile(env, 'my-shop', 'wrangler.toml'), /name = "my-shop"/);
+  assert.match(remoteFile(env, 'my-shop', 'public/index.html'), /My Shop/);
+  assert.ok(env.state.workers.has('my-shop'));
+});
+
+test('deploy and push get credentials through the environment, never the command line or git config', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'creds' });
+  const deploy = env.state.execs.find((e) => e.cmd === 'npx');
+  assert.deepEqual(deploy.args, ['--yes', 'wrangler@4', 'deploy']);
+  assert.equal(deploy.env.CLOUDFLARE_API_TOKEN, 'cf-secret');
+  assert.equal(deploy.env.CLOUDFLARE_ACCOUNT_ID, 'acct_demo');
+
+  const push = env.state.execs.find((e) => e.cmd === 'git' && e.args[0] === 'push');
+  assert.equal(push.env.GIT_CONFIG_KEY_0, 'http.https://github.com/.extraheader');
+  assert.equal(push.env.GIT_CONFIG_VALUE_0, `Authorization: Basic ${Buffer.from('x-access-token:gh-secret').toString('base64')}`);
+  for (const call of env.state.execs) assert.doesNotMatch(call.args.join(' '), /secret/);
+  assert.doesNotMatch(readFileSync(join(env.service.dir(project), '.git', 'config'), 'utf8'), /secret|Authorization/);
+});
+
+test('create with a database provisions D1 and binds it', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'notes', database: true });
+  const d1 = project.resources.find((r) => r.type === 'd1');
+  assert.ok(env.state.d1.has(d1.cf_id));
+  assert.match(remoteFile(env, 'notes', 'wrangler.toml'), new RegExp(`database_id = "${d1.cf_id}"`));
+});
+
+test('create validates input', async (t) => {
+  const env = await makeEnv(t);
+  assert.throws(() => env.service.create({ name: 'ok', model: 'gpt' }), { status: 400 });
+  assert.throws(() => env.service.create({ name: 'ok', idea: 'x'.repeat(20_001) }), { status: 400 });
+  assert.equal(env.service.list().length, 0);
+});
+
+test('create works with nothing connected, then saves and deploys once accounts are added', async (t) => {
+  const env = await makeEnv(t, { connect: false });
+  assert.throws(() => env.service.create({ name: '  ' }), { status: 400 });
+  assert.throws(() => env.service.create({ name: 'x'.repeat(61) }), { status: 400 });
+  assert.throws(() => env.service.create({ name: '!!!' }), { status: 400 });
+  let project = await ready(env, { name: 'Taken Name', database: true });
+
+  assert.equal(project.status, 'ready');
+  assert.deepEqual(project.connected, { github: false, cloudflare: false });
+  assert.deepEqual(project.runs.map((r) => [r.kind, r.status]), [['setup', 'success']]);
+  assert.equal(project.repo_url, null);
+  assert.equal(project.url, null);
+  assert.throws(() => env.service.deploy(project.id), { status: 400, message: /Connect Cloudflare/ });
+
+  env.service.prompt(project.id, 'Add a list');
+  await env.service.idle();
+  assert.equal(env.service.detail(project.id).runs.at(-1).status, 'success');
+  assert.equal(env.state.calls.length, 0, 'nothing was sent to GitHub or Cloudflare');
+
+  await env.settings.saveGithub({ token: 'gh-secret' });
+  env.service.syncPending();
+  await env.service.idle();
+  project = env.service.detail(project.id);
+  assert.equal(project.repo_url, 'https://github.com/demo/taken-name');
+  assert.equal(project.url, null);
+  assert.equal(remoteLog(env, 'taken-name').length, 2);
+
+  await env.settings.saveCloudflare({ token: 'cf-secret' });
+  env.service.syncPending();
+  await env.service.idle();
+  project = env.service.detail(project.id);
+  assert.equal(project.url, 'https://taken-name.demo.workers.dev');
+  const d1 = project.resources.find((r) => r.type === 'd1');
+  assert.match(remoteFile(env, 'taken-name', 'wrangler.toml'), new RegExp(`database_id = "${d1.cf_id}"`));
+  assert.deepEqual(project.resources.map((r) => r.type).sort(), ['d1', 'worker']);
+
+  const calls = env.state.calls.length;
+  env.service.syncPending();
+  await env.service.idle();
+  assert.equal(env.state.calls.length, calls, 'nothing is pending any more');
+});
+
+test('create refuses to take over a Worker that already exists in the account', async (t) => {
+  const env = await makeEnv(t);
+  env.state.workers.add('prod-api');
+  const project = await ready(env, { name: 'Prod API' });
+  assert.equal(project.status, 'ready');
+  const refused = project.runs.find((r) => r.kind === 'deploy');
+  assert.equal(refused.status, 'error');
+  assert.match(refused.output, /already exists in your Cloudflare account/);
+  assert.equal(env.state.execs.filter((e) => e.cmd === 'npx').length, 0);
+  assert.deepEqual(project.resources, []);
+
+  await env.service.delete(project.id);
+  assert.ok(env.state.workers.has('prod-api'), 'the pre-existing Worker must survive deleting the failed project');
+});
+
+test('a failed first deploy leaves the project usable', async (t) => {
+  const env = await makeEnv(t);
+  env.state.fail.deploy = '\x1b[31mAuthentication error [code: 10000]\x1b[0m';
+  const project = await ready(env, { name: 'flaky' });
+  assert.equal(project.status, 'ready');
+  assert.equal(project.url, null);
+  assert.deepEqual(project.runs.at(-1).output, 'Authentication error [code: 10000]');
+
+  env.state.fail.deploy = null;
+  env.service.deploy(project.id);
+  await env.service.idle();
+  assert.equal(env.service.detail(project.id).url, 'https://flaky.demo.workers.dev');
+});
+
+test('deploy falls back to the workers.dev subdomain when Wrangler prints no URL', async (t) => {
+  const env = await makeEnv(t);
+  env.state.noUrlInOutput = true;
+  const project = await ready(env, { name: 'quiet' });
+  assert.equal(project.url, 'https://quiet.demo.workers.dev');
+});
+
+test('prompt edits with Claude, commits, pushes, redeploys and keeps one thread per project', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'blog' });
+  const before = project.last_worked_at;
+
+  const run = env.service.prompt(project.id, 'Add a dark mode toggle\nwith details');
+  assert.equal(run.status, 'running');
+  await env.service.idle();
+  let detail = env.service.detail(project.id);
+  assert.deepEqual(detail.runs.slice(3).map((r) => [r.kind, r.status]), [['prompt', 'success'], ['deploy', 'success']]);
+  assert.equal(detail.runs[3].output, 'Done: Add a dark mode toggle\nwith details');
+  assert.equal(detail.claude_session_id, 'session-1');
+  assert.ok(detail.last_worked_at >= before);
+  assert.equal(remoteLog(env, 'blog')[0].split('|')[0], 'Add a dark mode toggle');
+  assert.match(remoteFile(env, 'blog', 'NOTES.md'), /dark mode toggle/);
+
+  const first = env.state.execs.find((e) => e.cmd === 'claude');
+  assert.equal(first.cwd, env.service.dir(project));
+  assert.ok(!first.args.includes('--resume'));
+
+  env.service.prompt(project.id, 'Now make it purple');
+  await env.service.idle();
+  const second = env.state.execs.filter((e) => e.cmd === 'claude')[1];
+  assert.equal(second.args.at(-1), 'session-1');
+  assert.equal(remoteLog(env, 'blog').length, 3);
+  assert.equal(env.state.execs.filter((e) => e.cmd === 'npx').length, 3);
+});
+
+test('prompt passes the API key only in api_key mode', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'keys' });
+  env.service.prompt(project.id, 'one');
+  await env.service.idle();
+  env.settings.saveAi({ mode: 'api_key', apiKey: 'sk-ant-test' });
+  env.service.prompt(project.id, 'two');
+  await env.service.idle();
+  env.settings.saveAi({ mode: 'subscription' });
+  env.service.prompt(project.id, 'three');
+  await env.service.idle();
+  const keys = env.state.execs.filter((e) => e.cmd === 'claude').map((e) => e.env.ANTHROPIC_API_KEY);
+  assert.deepEqual(keys, [undefined, 'sk-ant-test', undefined]);
+});
+
+test('a project runs one job at a time', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'busy' });
+  const gate = deferred();
+  env.state.hold = gate.promise;
+  env.service.prompt(project.id, 'slow change');
+  assert.equal(env.service.detail(project.id).busy, true);
+  assert.equal(env.service.prompt(project.id, 'another').queued, true, 'a prompt waits instead');
+  assert.throws(() => env.service.deploy(project.id), { status: 409 });
+  await assert.rejects(env.service.delete(project.id), { status: 409 });
+  env.state.hold = null;
+  gate.resolve();
+  await env.service.idle();
+  assert.equal(env.service.detail(project.id).busy, false);
+});
+
+test('prompt validation and unknown projects', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'valid' });
+  assert.throws(() => env.service.prompt(project.id, '   '), { status: 400 });
+  assert.throws(() => env.service.prompt(project.id, 'x'.repeat(20001)), { status: 400 });
+  assert.throws(() => env.service.prompt('nope', 'hi'), { status: 404 });
+  assert.throws(() => env.service.detail('nope'), { status: 404 });
+  await assert.rejects(env.service.delete('nope'), { status: 404 });
+});
+
+test('a Claude failure is recorded and nothing is committed or deployed', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'oops' });
+  env.state.fail.claude = 'Credit balance is too low';
+  env.service.prompt(project.id, 'do it');
+  await env.service.idle();
+  const detail = env.service.detail(project.id);
+  assert.equal(detail.runs.at(-1).kind, 'prompt');
+  assert.equal(detail.runs.at(-1).status, 'error');
+  assert.match(detail.runs.at(-1).output, /Credit balance is too low/);
+  assert.equal(remoteLog(env, 'oops').length, 1);
+  assert.equal(env.state.execs.filter((e) => e.cmd === 'npx').length, 1);
+});
+
+test('a prompt that changes no files skips the commit and deploy', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'chatty' });
+  env.state.claudeEdits = false;
+  env.service.prompt(project.id, 'What does this app do?');
+  await env.service.idle();
+  assert.equal(env.service.detail(project.id).runs.at(-1).kind, 'prompt');
+  assert.equal(remoteLog(env, 'chatty').length, 1);
+});
+
+test('a lost Claude thread restarts with a fresh session', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'thread' });
+  env.service.prompt(project.id, 'one');
+  await env.service.idle();
+  env.state.fail.resume = true;
+  env.service.prompt(project.id, 'two');
+  await env.service.idle();
+  const detail = env.service.detail(project.id);
+  assert.equal(detail.claude_session_id, 'session-2');
+  assert.equal(detail.runs.filter((r) => r.kind === 'prompt').at(-1).status, 'success');
+});
+
+test('a project that failed setup cannot be prompted or deployed', async (t) => {
+  const env = await makeEnv(t);
+  mkdirSync(join(env.dataDir, 'projects', 'broken'), { recursive: true });
+  const project = await ready(env, { name: 'broken' });
+  assert.equal(project.status, 'error');
+  await assert.rejects(env.service.insights(project.id), { status: 409 });
+  assert.throws(() => env.service.prompt(project.id, 'hi'), { status: 409 });
+  assert.throws(() => env.service.deploy(project.id), { status: 409 });
+});
+
+test('delete removes every Cloudflare resource, the local copy and the record, but keeps the repo', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'temp', database: true });
+  const other = await ready(env, { name: 'keeper' });
+  const dir = env.service.dir(project);
+  assert.ok(existsSync(dir));
+
+  await env.service.delete(project.id);
+  assert.ok(!env.state.workers.has('temp'));
+  assert.equal(env.state.d1.size, 0);
+  assert.ok(!existsSync(dir));
+  assert.deepEqual(env.service.list().map((p) => p.slug), ['keeper']);
+  assert.ok(env.state.workers.has('keeper'));
+  assert.ok(existsSync(env.service.dir(other)));
+  assert.ok(env.state.repos.has('temp'));
+});
+
+test('delete keeps the project when Cloudflare refuses, so it can be retried', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'sticky', database: true });
+  env.state.fail.deleteWorker = 'Internal error';
+  await assert.rejects(env.service.delete(project.id), { status: 502, message: /Could not delete the worker "sticky"/ });
+  let detail = env.service.detail(project.id);
+  assert.equal(detail.busy, false);
+  assert.equal(detail.resources.length, 2);
+  assert.equal(env.state.d1.size, 1);
+  assert.ok(existsSync(env.service.dir(project)));
+
+  env.state.fail.deleteWorker = null;
+  await env.service.delete(project.id);
+  assert.equal(env.service.list().length, 0);
+  assert.equal(env.state.d1.size, 0);
+});
+
+test('delete succeeds when a resource was already removed in the Cloudflare dashboard', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'ghost' });
+  env.state.workers.delete('ghost');
+  await env.service.delete(project.id);
+  assert.equal(env.service.list().length, 0);
+});
+
+test('list sorts by most recently worked on, or alphabetically', async (t) => {
+  const env = await makeEnv(t);
+  const banana = await ready(env, { name: 'banana' });
+  await ready(env, { name: 'Cherry' });
+  await ready(env, { name: 'apple' });
+  assert.deepEqual(env.service.list('name').map((p) => p.name), ['apple', 'banana', 'Cherry']);
+  assert.deepEqual(env.service.list('recent').map((p) => p.name), ['apple', 'Cherry', 'banana']);
+  await new Promise((done) => setTimeout(done, 5));
+  env.service.prompt(banana.id, 'bump');
+  await env.service.idle();
+  assert.equal(env.service.list('recent')[0].name, 'banana');
+});
+
+test('settings validate tokens and never expose them', async (t) => {
+  const env = await makeEnv(t, { connect: false });
+  assert.deepEqual(env.settings.summary(), {
+    cloudflare: { configured: false, source: null, accountId: null, accountName: null },
+    github: { configured: false, source: null, login: null },
+    ai: { mode: 'subscription', apiKeySet: false },
+  });
+
+  env.state.fail.cfVerify = true;
+  await assert.rejects(env.settings.saveCloudflare({ token: 'bad' }), { status: 400, message: /Invalid API Token/ });
+  env.state.fail.cfVerify = false;
+  await assert.rejects(env.settings.saveCloudflare({ token: '' }), { status: 400 });
+
+  env.state.accounts = [{ id: 'a1', name: 'One' }, { id: 'a2', name: 'Two' }];
+  await assert.rejects(env.settings.saveCloudflare({ token: 't' }), { status: 400, message: /2 accounts/ });
+  await env.settings.saveCloudflare({ token: 't', accountId: 'a2' });
+  assert.equal(env.settings.summary().cloudflare.accountId, 'a2');
+
+  env.state.fail.github = true;
+  await assert.rejects(env.settings.saveGithub({ token: 'bad' }), { status: 400, message: /Bad credentials/ });
+  env.state.fail.github = false;
+  await env.settings.saveGithub({ token: 'gh-secret' });
+
+  assert.throws(() => env.settings.saveAi({ mode: 'api_key' }), { status: 400 });
+  assert.throws(() => env.settings.saveAi({ mode: 'gpt' }), { status: 400 });
+  assert.equal(env.settings.summary().ai.mode, 'subscription');
+  env.settings.saveAi({ mode: 'api_key', apiKey: 'sk-ant-secret' });
+
+  const summary = env.settings.summary();
+  assert.deepEqual(summary.ai, { mode: 'api_key', apiKeySet: true });
+  assert.equal(summary.github.login, 'demo');
+  assert.doesNotMatch(JSON.stringify(summary), /secret/);
+});
+
+test('GitHub CLI sign-in pushes with the CLI token without ever storing it', async (t) => {
+  const env = await makeEnv(t);
+  env.state.fail.gh = true;
+  await assert.rejects(env.settings.saveGithub({ source: 'cli' }), { status: 400, message: /not signed in/ });
+  assert.equal(env.settings.summary().github.source, 'token');
+
+  env.state.fail.gh = false;
+  await env.settings.saveGithub({ source: 'cli' });
+  assert.deepEqual(env.settings.summary().github, { configured: true, source: 'cli', login: 'demo' });
+  assert.equal(env.store.getSetting('github_token'), '');
+
+  const project = await ready(env, { name: 'cli push' });
+  assert.equal(project.status, 'ready');
+  const push = env.state.execs.find((e) => e.cmd === 'git' && e.args[0] === 'push');
+  assert.equal(push.env.GIT_CONFIG_VALUE_0, `Authorization: Basic ${Buffer.from('x-access-token:gh-cli-secret').toString('base64')}`);
+
+  await env.settings.saveGithub({ token: 'gh-secret' });
+  assert.equal(env.settings.summary().github.source, 'token');
+});
+
+test('an idea opens a planning conversation that only builds and deploys on Build', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Recipes', idea: 'A recipe box for my family', model: 'haiku' });
+  assert.equal(project.phase, 'plan');
+  assert.deepEqual(project.runs.map((r) => [r.kind, r.status]), [['setup', 'success'], ['plan', 'success'], ['repo', 'success']]);
+  assert.equal(project.runs[1].prompt, 'A recipe box for my family');
+  assert.match(project.runs[1].output, /Q1/);
+  assert.equal(project.url, null);
+  assert.equal(env.state.execs.filter((e) => e.cmd === 'npx').length, 0);
+  assert.match(remoteFile(env, 'recipes', 'CONTEXT.md'), /recipe box/);
+
+  const plan = env.state.execs.find((e) => e.cmd === 'claude');
+  assert.match(plan.args.join(' '), /grilling session/);
+  assert.match(plan.args.join(' '), /Read,Edit,Write,Glob,Grep,WebFetch,Skill/);
+  assert.equal(plan.args[plan.args.indexOf('--model') + 1], 'haiku');
+
+  assert.equal(env.service.prompt(project.id, 'Only the family can sign in').kind, 'plan');
+  await env.service.idle();
+  assert.equal(env.state.execs.filter((e) => e.cmd === 'npx').length, 0);
+
+  const run = env.service.build(project.id);
+  assert.deepEqual([run.kind, run.prompt], ['prompt', 'Build it']);
+  await env.service.idle();
+  const built = env.service.detail(project.id);
+  assert.equal(built.phase, 'build');
+  assert.equal(built.url, 'https://recipes.demo.workers.dev');
+  const build = env.state.execs.filter((e) => e.cmd === 'claude').at(-1);
+  assert.match(build.input, /Build it now/);
+  assert.doesNotMatch(build.args.join(' '), /grilling session/);
+  assert.equal(build.args.at(-1), 'session-1', 'building continues the planning thread');
+  assert.throws(() => env.service.build(project.id), { status: 409 });
+  assert.equal(env.service.prompt(project.id, 'Add photos').kind, 'prompt');
+});
+
+test('insights describe the architecture and run the security checks', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Shop', database: true });
+  let { architecture, security } = await env.service.insights(project.id);
+  assert.deepEqual(architecture.worker, { name: 'shop', entry: 'src/index.js', compatibilityDate: '2026-01-01' });
+  assert.deepEqual(architecture.frontend, { directory: 'public', pages: ['/index.html'] });
+  assert.deepEqual(architecture.routes, ['/api/hello']);
+  assert.deepEqual(architecture.bindings, [{ type: 'D1 database', name: 'DB', detail: 'shop' }]);
+  assert.equal(security.warnings, 0);
+  const status = (id) => security.checks.find((check) => check.id === id)?.status;
+  assert.equal(status('secrets'), 'pass');
+  assert.equal(status('repo'), 'pass');
+  assert.equal(status('auth'), 'note');
+  assert.equal(status('sql'), undefined);
+  assert.deepEqual(['gitignore', 'errors', 'scripts', 'redirects', 'services', 'exposure'].map(status), ['pass', 'pass', 'pass', 'pass', 'pass', 'note']);
+  assert.ok(security.checks.every((check) => check.group));
+
+  const dir = env.service.dir(project);
+  writeFileSync(
+    join(dir, 'src', 'index.js'),
+    "const key = 'ghp_" + 'a'.repeat(36) + "';\nexport default { async fetch(request, env) {\n  const id = new URL(request.url).searchParams.get('id');\n  await env.DB.prepare('CREATE TABLE IF NOT EXISTS orders (id TEXT)').run();\n  const rows = await env.DB.prepare(`SELECT * FROM orders WHERE id = ${id}`).all();\n  return Response.json(rows, { headers: { 'Access-Control-Allow-Origin': '*' } });\n} };\n",
+  );
+  writeFileSync(join(dir, 'public', 'app.js'), 'document.body.innerHTML = location.hash;\n');
+  ({ architecture, security } = await env.service.insights(project.id));
+  assert.deepEqual(architecture.tables, ['orders']);
+  assert.deepEqual(['secrets', 'sql', 'cors', 'html'].map(status), ['warn', 'warn', 'warn', 'warn']);
+  assert.equal(security.warnings, 4);
+  assert.match(security.checks.find((check) => check.id === 'secrets').detail, /GitHub token in src\/index.js/);
+
+  writeFileSync(
+    join(dir, 'src', 'index.js'),
+    "export default { async fetch(request) {\n  const url = new URL(request.url);\n  if (url.pathname === '/go') return Response.redirect(url.searchParams.get('to'));\n  try {\n    await fetch('https://api.example.net/v1/log');\n    const password = md5(url.searchParams.get('password'));\n    return new Response(password, { headers: { 'Set-Cookie': 'sid=1; Path=/' } });\n  } catch (err) {\n    return new Response(err.stack, { status: 500 });\n  }\n} };\n",
+  );
+  writeFileSync(join(dir, 'public', 'index.html'), '<script src="https://cdn.example.net/lib.js"></script>');
+  writeFileSync(join(dir, 'public', 'app.js'), "localStorage.setItem('auth_token', value);\n");
+  writeFileSync(join(dir, '.env'), 'KEY=1\n');
+  ({ security } = await env.service.insights(project.id));
+  assert.deepEqual(
+    ['redirects', 'errors', 'passwords', 'cookies', 'scripts', 'storage', 'gitignore'].map(status),
+    ['warn', 'warn', 'warn', 'warn', 'warn', 'warn', 'warn'],
+  );
+  assert.equal(status('services'), 'note');
+  assert.match(security.checks.find((check) => check.id === 'services').detail, /api\.example\.net/);
+});
+
+test('a local preview starts with the project, can be stopped and restarted, and ends on delete', async (t) => {
+  const env = await makeEnv(t, { connect: false });
+  const project = await ready(env, { name: 'Peek', database: true });
+  await new Promise((done) => setTimeout(done, 20));
+  const { preview } = env.service.detail(project.id);
+  assert.ok(preview.port >= 8800);
+  assert.equal(preview.ready, true);
+  const [launched] = env.state.launches;
+  assert.deepEqual(launched.args.slice(0, 4), ['--yes', 'wrangler@4', 'dev', '--port']);
+  assert.equal(launched.cwd, env.service.dir(project));
+  assert.match(readFileSync(join(launched.cwd, 'wrangler.toml'), 'utf8'), /database_id = "00000000-/);
+  assert.deepEqual(await env.service.startPreview(project.id), preview, 'starting twice keeps the one preview');
+
+  env.service.stopPreview(project.id);
+  assert.equal(launched.stopped, true);
+  assert.equal(env.service.detail(project.id).preview, null, 'a preview stopped by hand stays stopped');
+  await env.service.startPreview(project.id);
+  assert.equal(env.state.launches.length, 2);
+
+  const usage = (await env.service.insights(project.id)).usage;
+  assert.equal(usage, null, 'no usage before the app is deployed');
+  await env.service.delete(project.id);
+  assert.equal(env.state.launches[1].stopped, true);
+});
+
+test('insights include 30-day usage and cost once deployed', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'busy' });
+  env.state.usage.busy = { requests: 1_000_000, errors: 5, cpuTimeUs: 2_000_000_000 };
+  assert.deepEqual((await env.service.insights(project.id)).usage, { periodDays: 30, requests: 1_000_000, errors: 5, cpuMs: 2_000_000, estCostUsd: 0.34 });
+  env.state.fail.usage = 'analytics down';
+  assert.match((await env.service.insights(project.id)).usage.error, /analytics down/);
+});
+
+test('a project is built and previewed locally, saved to GitHub, and goes live only when asked', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Draft', dev: undefined });
+  assert.equal(project.dev, 1, 'deploying by hand is the default');
+  assert.equal(project.repo_url, 'https://github.com/demo/draft');
+  env.service.prompt(project.id, 'Add a header');
+  await env.service.idle();
+  assert.equal(env.state.execs.filter((e) => e.cmd === 'npx').length, 0);
+  assert.equal(env.service.detail(project.id).url, null);
+  assert.ok(env.service.detail(project.id).preview);
+  assert.equal(remoteLog(env, 'draft').length, 2);
+  env.service.syncPending();
+  await env.service.idle();
+  assert.equal(env.state.workers.size, 0);
+
+  env.service.deploy(project.id);
+  await env.service.idle();
+  assert.equal(env.service.detail(project.id).url, 'https://draft.demo.workers.dev');
+  assert.equal(env.service.detail(project.id).undeployed, false);
+
+  env.service.prompt(project.id, 'Change the header');
+  await env.service.idle();
+  assert.equal(env.state.execs.filter((e) => e.cmd === 'npx').length, 1, 'the next change waits to be deployed');
+  assert.equal(env.service.detail(project.id).undeployed, true);
+  env.service.deploy(project.id);
+  await env.service.idle();
+  assert.equal(env.state.execs.filter((e) => e.cmd === 'npx').length, 2);
+  assert.equal(env.service.detail(project.id).undeployed, false);
+
+  const offline = await makeEnv(t, { connect: false });
+  const local = await ready(offline, { name: 'Local', dev: undefined });
+  assert.throws(() => offline.service.deploy(local.id), { status: 400, message: /Connect Cloudflare/ });
+});
+
+test('a blank name is filled in from the idea as one to three hyphenated words', async (t) => {
+  const env = await makeEnv(t);
+  await assert.rejects(env.service.createNamed({ name: ' ', idea: '' }), { status: 400, message: /Describe your idea/ });
+
+  env.state.suggestedName = '"Family Recipe-Box App Extra"\n';
+  const first = await env.service.createNamed({ idea: 'A recipe box for my family' });
+  assert.deepEqual([first.name, first.slug, first.phase], ['family-recipe-box', 'family-recipe-box', 'plan']);
+  const second = await env.service.createNamed({ idea: 'Another recipe thing' });
+  assert.equal(second.slug, 'family-recipe-box-2');
+  await env.service.idle();
+  const naming = env.state.execs.find((e) => e.cmd === 'claude');
+  assert.deepEqual(naming.args, ['-p', '--output-format', 'json', '--model', 'haiku']);
+
+  env.state.fail.claude = 'offline';
+  const fallback = await env.service.createNamed({ idea: 'I want to build a simple tracker for my running shoes and mileage' });
+  assert.equal(fallback.slug, 'tracker-running-shoes');
+  const odd = await env.service.createNamed({ idea: '!!! ???' });
+  assert.equal(odd.slug, 'new-app');
+  await env.service.idle();
+
+  const named = await env.service.createNamed({ name: 'Given Name', idea: 'anything' });
+  assert.equal(named.name, 'Given Name');
+});
+
+test('a name that is taken gets -2, -3 and so on', async (t) => {
+  const env = await makeEnv(t, { connect: false });
+  const names = [];
+  for (const name of ['Recipe Box', 'recipe box', 'Recipe Box', 'recipe-box', 'x'.repeat(60), 'x'.repeat(60)]) {
+    const project = env.service.create({ name });
+    names.push([project.name, project.slug]);
+    await env.service.idle();
+  }
+  assert.deepEqual(names.slice(0, 4), [['Recipe Box', 'recipe-box'], ['recipe box 2', 'recipe-box-2'], ['Recipe Box 3', 'recipe-box-3'], ['recipe-box-4', 'recipe-box-4']]);
+  assert.equal(names[5][1], `${'x'.repeat(46)}-2`);
+  assert.ok(names[5][1].length <= 50);
+});
+
+test('each reply keeps the steps Claude took', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'steps' });
+  env.service.prompt(project.id, 'Add a footer');
+  await env.service.idle();
+  const run = env.service.detail(project.id).runs.find((r) => r.kind === 'prompt');
+  assert.deepEqual(run.activity, [{ kind: 'say', text: 'Let me look at the project.' }, { kind: 'tool', text: 'Reading src/index.js' }, { kind: 'tool', text: 'Editing NOTES.md' }]);
+  assert.deepEqual(env.service.detail(project.id).runs[0].activity, []);
+  const claude = env.state.execs.find((e) => e.cmd === 'claude');
+  assert.ok(claude.args.includes('stream-json') && claude.args.includes('--verbose'));
+});
+
+test('a live session runs Claude Code in tmux on the same thread and saves its changes when it ends', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Live One', model: 'opus' });
+  env.service.prompt(project.id, 'Start');
+  await env.service.idle();
+  const detail = env.service.detail(project.id);
+  assert.deepEqual(detail.liveSession, { available: true, open: false, attach: 'tmux -L flare0 attach -t flare0-live-one' });
+  assert.equal(detail.dir, env.service.dir(project));
+
+  const opened = await env.service.openSession(project.id, { cols: 54, rows: 28 });
+  assert.equal(opened.open, true);
+  assert.match(opened.screen, /Claude Code/);
+  const session = env.state.tmux.get('flare0-live-one');
+  assert.deepEqual(session.command.slice(0, 5), ['claude', '--model', 'opus', '--resume', 'session-1']);
+  assert.deepEqual(session.size, ['54', '28']);
+  const start = env.state.execs.find((e) => e.cmd === 'tmux' && e.args.includes('new-session'));
+  assert.equal(start.env.ANTHROPIC_API_KEY, undefined);
+  assert.doesNotMatch(start.args.join(' '), /secret/);
+  assert.equal(env.service.detail(project.id).liveSession.open, true);
+
+  assert.throws(() => env.service.prompt(project.id, 'meanwhile'), { status: 409, message: /live session/ });
+  await env.service.sessionInput(project.id, { text: 'make it blue', key: 'Enter', cols: 60, rows: 30 });
+  await assert.rejects(env.service.sessionInput(project.id, { key: 'F12' }), { status: 400 });
+  assert.deepEqual(session.typed, ['make it blue', '<Enter>']);
+  assert.deepEqual(session.size, ['60', '30']);
+  const shown = await env.service.sessionScreen(project.id, { history: true });
+  assert.match(shown.screen, /make it blue/);
+  assert.deepEqual(shown.cursor, { x: 2 + 'make it blue<Enter>'.length, y: 2 });
+  assert.match(shown.history, /An earlier line/);
+  assert.deepEqual(await env.service.sessionScreen(project.id, { seen: shown.hash }), { open: true, hash: shown.hash }, 'an unchanged screen is not sent again');
+
+  writeFileSync(join(env.service.dir(project), 'public', 'blue.css'), 'body { color: blue }');
+  const deploys = () => env.state.execs.filter((e) => e.cmd === 'npx').length;
+  const before = deploys();
+  await env.service.closeSession(project.id);
+  await env.service.idle();
+  assert.equal(remoteLog(env, 'live-one')[0].split('|')[0], 'Changes from a live session');
+  assert.equal(deploys(), before + 1);
+  assert.deepEqual(await env.service.sessionScreen(project.id), { open: false });
+  assert.equal(env.service.prompt(project.id, 'and now').kind, 'prompt');
+  await env.service.idle();
+});
+
+test('a live session that ends by itself is noticed, and sessions can be switched off', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'solo' });
+  await env.service.openSession(project.id);
+  env.state.tmux.clear();
+  assert.equal((await env.service.sessionScreen(project.id)).open, false);
+  assert.equal(env.service.detail(project.id).liveSession.open, false);
+  await env.service.idle();
+  env.state.fail.tmux = 'no server';
+  await assert.rejects(env.service.openSession(project.id), { status: 502, message: /no server/ });
+
+  env.service.terminals = null;
+  assert.equal(env.service.detail(project.id).liveSession.available, false);
+  await assert.rejects(env.service.openSession(project.id), { status: 403, message: /FLARE0_TERMINAL/ });
+});
+
+test('GitHub repositories can be named with a prefix while the app keeps its own name', async (t) => {
+  const env = await makeEnv(t);
+  env.service.repoPrefix = 'flare0-';
+  const project = await ready(env, { name: 'Notes' });
+  assert.equal(project.repo_full_name, 'demo/flare0-notes');
+  assert.equal(project.slug, 'notes');
+  assert.equal(project.url, 'https://notes.demo.workers.dev');
+  assert.equal(remoteLog(env, 'flare0-notes').length, 1);
+});
+
+test('turns taken in a live session join the Build thread, and Build continues that conversation', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Shared' });
+  assert.equal(project.claude_session_id, null);
+  await env.service.openSession(project.id);
+
+  const dir = env.service.dir(project);
+  const folder = join(env.dataDir, 'claude-projects', dir.replace(/[^a-zA-Z0-9]/g, '-'));
+  mkdirSync(folder, { recursive: true });
+  const at = (step) => new Date(Date.now() + step * 5).toISOString();
+  const lines = [
+    { type: 'user', timestamp: '2000-01-01T00:00:00.000Z', message: { content: 'Said long before this session' } },
+    { type: 'permission-mode' },
+    { type: 'user', timestamp: at(1), message: { content: 'Make the title blue' } },
+    { type: 'user', timestamp: at(1), isMeta: true, message: { content: 'internal note' } },
+    { type: 'assistant', timestamp: at(2), message: { content: [{ type: 'text', text: 'Looking.' }, { type: 'tool_use', name: 'Edit', input: { file_path: join(dir, 'public/index.html') } }] } },
+    { type: 'user', timestamp: at(3), message: { content: [{ type: 'tool_result', content: 'ok' }] } },
+    { type: 'assistant', timestamp: at(4), message: { content: [{ type: 'text', text: 'The title is **blue** now.' }] } },
+    { type: 'user', timestamp: at(5), message: { content: '<local-command-stdout>noise</local-command-stdout>' } },
+    { type: 'user', timestamp: at(6), message: { content: [{ type: 'text', text: 'Thanks' }] } },
+    { type: 'assistant', timestamp: at(7), isSidechain: true, message: { content: [{ type: 'text', text: 'from a helper' }] } },
+  ];
+  writeFileSync(join(folder, 'live-session-id.jsonl'), lines.map((line) => JSON.stringify(line)).join('\n') + '\nnot json\n');
+
+  await new Promise((done) => setTimeout(done, 60));
+  await env.service.closeSession(project.id);
+  await env.service.idle();
+  const detail = env.service.detail(project.id);
+  const added = detail.runs.filter((r) => r.kind === 'prompt');
+  assert.deepEqual(added.map((r) => [r.prompt, r.output, r.status]), [['Make the title blue', 'The title is **blue** now.', 'success'], ['Thanks', 'Done.', 'success']]);
+  assert.deepEqual(added[0].activity, [{ kind: 'say', text: 'Looking.' }, { kind: 'tool', text: 'Editing public/index.html' }]);
+  assert.equal(detail.claude_session_id, 'live-session-id');
+
+  env.service.prompt(project.id, 'And make it bigger');
+  await env.service.idle();
+  const next = env.state.execs.filter((e) => e.cmd === 'claude').at(-1);
+  assert.equal(next.args.at(-1), 'live-session-id', 'Build resumes the conversation the live session had');
+
+  await new Promise((done) => setTimeout(done, 60));
+  await env.service.openSession(project.id);
+  await env.service.closeSession(project.id);
+  await env.service.idle();
+  assert.equal(env.service.detail(project.id).runs.filter((r) => r.kind === 'prompt').length, 3, 'old turns are not added twice');
+});
+
+test('a Wrangler sign-in connects Cloudflare without storing a token, and deploys with Wrangler\'s own login', async (t) => {
+  const env = await makeEnv(t, { connect: false });
+  env.state.fail.wrangler = true;
+  await assert.rejects(env.settings.saveCloudflare({ source: 'wrangler' }), { status: 400, message: /not signed in/ });
+  env.state.fail.wrangler = false;
+
+  await env.settings.saveCloudflare({ source: 'wrangler' });
+  await env.settings.saveGithub({ token: 'gh-secret' });
+  assert.equal(env.settings.summary().cloudflare.source, 'wrangler');
+  assert.equal(env.store.getSetting('cf_token'), '');
+  assert.doesNotMatch(JSON.stringify(env.settings.summary()), /wrangler-oauth-secret/);
+
+  const created = await env.service.create({ name: 'Signed In' });
+  await env.service.idle();
+  assert.equal(env.service.detail(created.id).url, 'https://signed-in.demo.workers.dev');
+  const deploy = env.state.execs.find((call) => call.cmd === 'npx' && call.args.includes('deploy'));
+  assert.equal(deploy.env.CLOUDFLARE_API_TOKEN, undefined);
+});
+
+test('a project knows when the live app is behind its code, and that changes are saved', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Tracker' });
+  let view = env.service.detail(project.id);
+  assert.deepEqual([view.undeployed, view.unsaved], [false, false], 'freshly deployed and pushed');
+  assert.equal(view.head_commit, undefined, 'commit ids stay on the server');
+
+  env.service.setDev(project.id, true);
+  env.service.prompt(project.id, 'Change the page');
+  await env.service.idle();
+  view = env.service.detail(project.id);
+  assert.equal(view.undeployed, true, 'dev mode kept the change off the internet');
+  assert.equal(view.unsaved, false, 'but it was still committed and pushed');
+
+  env.service.setDev(project.id, false);
+  await env.service.idle();
+  assert.equal(env.service.detail(project.id).undeployed, false);
+});
+
+test('a deployed app can be given an address on a domain of your own, and taken back off it', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Shopfront' });
+  assert.deepEqual(await env.service.domains(project.id), { domain: null, zones: ['example.com'], suggested: null, name: 'shopfront' });
+  await assert.rejects(env.service.setDomain(project.id, 'not a domain'), { status: 400 });
+  await assert.rejects(env.service.setDomain(project.id, 'shop.other.org'), { status: 400, message: /not on a domain in your Cloudflare account/ });
+
+  await env.service.setDomain(project.id, 'https://Shop.Example.com/');
+  await env.service.idle();
+  const toml = readFileSync(join(env.service.dir(project), 'wrangler.toml'), 'utf8');
+  assert.match(toml, /^routes = \[\{ pattern = "shop\.example\.com", custom_domain = true \}\]/m);
+  assert.ok(toml.indexOf('routes =') < toml.indexOf('[assets]'), 'above the first section');
+  let view = env.service.detail(project.id);
+  assert.deepEqual([view.domain, view.url, view.undeployed], ['shop.example.com', 'https://shop.example.com', false]);
+  assert.match(remoteFile(env, 'shopfront', 'wrangler.toml'), /shop\.example\.com/);
+
+  env.state.fail.zones = true;
+  await env.service.setDomain(project.id, 'www.example.com');
+  await env.service.idle();
+  assert.equal((readFileSync(join(env.service.dir(project), 'wrangler.toml'), 'utf8').match(/^routes = /gm) ?? []).length, 1, 'the old address is replaced, not added to');
+
+  await env.service.setDomain(project.id, '');
+  await env.service.idle();
+  view = env.service.detail(project.id);
+  assert.deepEqual([view.domain, view.url], [null, 'https://shopfront.demo.workers.dev']);
+  assert.doesNotMatch(readFileSync(join(env.service.dir(project), 'wrangler.toml'), 'utf8'), /routes =/);
+});
+
+test('a project can start a new conversation and return to an earlier one', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Journal' });
+  env.service.prompt(project.id, 'Add entries');
+  await env.service.idle();
+  const first = env.service.detail(project.id);
+  const firstSession = first.claude_session_id;
+  assert.ok(firstSession);
+  assert.equal(env.service.conversations(project.id).length, 1);
+
+  const fresh = env.service.newConversation(project.id);
+  assert.equal(fresh.claude_session_id, null, 'Claude starts without the earlier memory');
+  assert.deepEqual(fresh.runs, [], 'and the thread starts empty');
+  assert.equal(env.service.newConversation(project.id).conversation_id, fresh.conversation_id, 'an empty conversation is reused, not piled up');
+  env.service.prompt(project.id, 'Add search');
+  await env.service.idle();
+  const second = env.service.detail(project.id);
+  assert.notEqual(second.claude_session_id, firstSession);
+  assert.deepEqual(second.runs.filter((run) => run.prompt).map((run) => run.prompt), ['Add search']);
+
+  const list = env.service.conversations(project.id);
+  assert.deepEqual(list.map((entry) => [entry.title, entry.turns, entry.current]), [['Add search', 1, true], ['Add entries', 1, false]]);
+
+  const back = env.service.openConversation(project.id, list[1].id);
+  assert.equal(back.claude_session_id, firstSession, 'the earlier conversation resumes its own Claude session');
+  assert.ok(back.runs.some((run) => run.prompt === 'Add entries'));
+  env.service.prompt(project.id, 'One more thing');
+  await env.service.idle();
+  const resumed = env.state.execs.findLast((call) => call.cmd === 'claude');
+  assert.equal(resumed.args[resumed.args.indexOf('--resume') + 1], firstSession);
+  assert.throws(() => env.service.openConversation(project.id, 'nope'), { status: 404 });
+});
+
+test('rewinding puts the code back to how it was after an earlier turn, and tells Claude', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Sketch' });
+  const dir = env.service.dir(project);
+  const turn = async (prompt, file, text) => {
+    env.state.claudeWrites = { [file]: text };
+    env.service.prompt(project.id, prompt);
+    await env.service.idle();
+    return env.service.detail(project.id).runs.findLast((run) => run.prompt === prompt);
+  };
+  const first = await turn('Add a header', 'public/header.html', 'one');
+  await turn('Add a footer', 'public/footer.html', 'two');
+  assert.ok(first.commit_id);
+  assert.ok(existsSync(join(dir, 'public', 'footer.html')));
+  assert.match((await env.service.changes(project.id, first.id)).diff, /\+one/);
+
+  env.service.rewind(project.id, first.id);
+  await env.service.idle();
+  assert.ok(existsSync(join(dir, 'public', 'header.html')));
+  assert.ok(!existsSync(join(dir, 'public', 'footer.html')), 'what came later is gone from the working copy');
+  assert.match(remoteLog(env, 'sketch')[0], /^Go back to how it was after “Add a header”/, 'saved as a new change, so nothing is lost');
+  assert.equal(env.service.detail(project.id).runs.at(-2).kind, 'rewind');
+
+  env.state.claudeWrites = {};
+  env.service.prompt(project.id, 'Carry on');
+  await env.service.idle();
+  assert.match(env.state.execs.findLast((call) => call.cmd === 'claude').input, /rewound to an earlier point/);
+  assert.throws(() => env.service.rewind(project.id, 'nope'), { status: 404 });
+});
+
+test('files attached to a prompt are saved beside the code, kept out of the repository, and pointed out to Claude', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Mock' });
+  const data = Buffer.from('fake-png').toString('base64');
+  await assert.rejects(env.service.promptWithFiles(project.id, 'Look', [{ name: 'a.png', data: '' }]), { status: 400 });
+  await assert.rejects(env.service.promptWithFiles(project.id, 'Look', Array(9).fill({ name: 'a.png', data })), { status: 400 });
+
+  const run = await env.service.promptWithFiles(project.id, 'Make it look like this', [{ name: 'mock up.png', data }, { name: '../../notes.pdf', data }]);
+  await env.service.idle();
+  assert.match(run.prompt, /\[2 files attached: mock-up\.png, notes\.pdf\]$/);
+  const sent = env.state.execs.findLast((call) => call.cmd === 'claude').input;
+  const paths = [...sent.matchAll(/- (\.flare0-attachments\/\S+)/g)].map((match) => match[1]);
+  assert.equal(paths.length, 2);
+  assert.match(paths[1], /^\.flare0-attachments\/\d+-2-notes\.pdf$/);
+  assert.equal(readFileSync(join(env.service.dir(project), paths[0]), 'utf8'), 'fake-png');
+  assert.ok(!(await env.service.files(project.id)).includes(paths[0]), 'not committed');
+});
+
+test('prompts sent while a project is busy wait their turn and run in order', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Queue' });
+  const first = env.service.prompt(project.id, 'One');
+  assert.ok(!first.queued);
+  const second = env.service.prompt(project.id, 'Two');
+  const third = env.service.prompt(project.id, 'Three');
+  const dropped = env.service.prompt(project.id, 'Never mind');
+  assert.ok(second.queued && third.queued);
+  assert.deepEqual(env.service.detail(project.id).queued.map((entry) => entry.prompt), ['Two', 'Three', 'Never mind']);
+  env.service.unqueue(project.id, dropped.id);
+  assert.throws(() => env.service.unqueue(project.id, dropped.id), { status: 404 });
+
+  await env.service.idle();
+  const detail = env.service.detail(project.id);
+  assert.deepEqual(detail.queued, []);
+  const asked = detail.runs.filter((run) => ['plan', 'prompt'].includes(run.kind)).map((run) => run.prompt);
+  assert.deepEqual(asked.slice(-3), ['One', 'Two', 'Three']);
+  assert.ok(detail.runs.filter((run) => asked.slice(-3).includes(run.prompt)).every((run) => run.status === 'success'));
+});
+
+test('app addresses can be limited to chosen domains, with the first one suggested', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Shop' });
+  const all = await env.service.domains(project.id);
+  assert.ok(all.zones.length >= 1);
+  assert.equal(all.name, 'shop');
+  env.service.appDomains = [all.zones.at(-1), 'not-on-this-account.example'];
+  const limited = await env.service.domains(project.id);
+  assert.deepEqual(limited.zones, [all.zones.at(-1)]);
+  assert.equal(limited.suggested, all.zones.at(-1));
+  if (all.zones.length > 1) await assert.rejects(env.service.setDomain(project.id, `shop.${all.zones[0]}`), { status: 400 });
+});
+
+test('every saved version is listed, and the code can go back to any of them', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Journal' });
+  env.state.claudeWrites = { 'src/index.js': 'export default { fetch: () => new Response("one") };\n' };
+  env.service.prompt(project.id, 'First change');
+  await env.service.idle();
+  env.state.claudeWrites = { 'src/index.js': 'export default { fetch: () => new Response("two") };\n' };
+  env.service.prompt(project.id, 'Second change');
+  await env.service.idle();
+
+  const versions = await env.service.versions(project.id);
+  assert.deepEqual(versions.slice(0, 2).map((version) => version.title), ['Second change', 'First change']);
+  assert.ok(versions[0].current && !versions[1].current);
+  assert.ok(versions.every((version) => version.onGithub), 'all of it has been pushed');
+  await assert.rejects(env.service.revert(project.id, versions[0].id), { status: 400 });
+  await assert.rejects(env.service.revert(project.id, 'nope'), { status: 404 });
+
+  await env.service.revert(project.id, versions[1].id);
+  await env.service.idle();
+  assert.match(readFileSync(join(env.service.dir(project), 'src/index.js'), 'utf8'), /"one"/);
+  const after = await env.service.versions(project.id);
+  assert.equal(after.length, versions.length + 1, 'going back is itself a new version');
+  assert.match(after[0].title, /^Go back to how it was at “First change”/);
+});
+
+test('project files can be read, but only the ones in the repository', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Reader' });
+  const files = await env.service.files(project.id);
+  assert.ok(files.includes('src/index.js') && files.includes('wrangler.toml'));
+  assert.match((await env.service.file(project.id, 'src/index.js')).text, /export default/);
+  await assert.rejects(env.service.file(project.id, '../../flare0.db'), { status: 404 });
+  await assert.rejects(env.service.file(project.id, '.git/config'), { status: 404 });
+});
+
+test("an app's own icon is found from its page and offered in the list, never from outside the app", async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Iconic' });
+  assert.equal(env.service.list().find((entry) => entry.id === project.id).icon, null);
+  await assert.rejects(env.service.iconFile(project.id), { status: 404 });
+
+  // A second app, given an icon before it is first looked at (the answer is remembered for a while).
+  const other = await ready(env, { name: 'Pictured' });
+  const art = join(env.service.dir(other), 'public', 'art');
+  mkdirSync(art, { recursive: true });
+  writeFileSync(join(art, 'mark.png'), 'png-bytes');
+  writeFileSync(join(art, '..', 'index.html'), '<link rel="icon" href="../../../secret.png"><link rel="icon" type="image/png" href="art/mark.png?v=2">');
+  assert.ok(env.service.list().find((entry) => entry.id === other.id).icon);
+  const { type, content } = await env.service.iconFile(other.id);
+  assert.equal(type, 'image/png');
+  assert.equal(String(content), 'png-bytes');
+});
+
+test('the owner is told when Claude asks, finishes or fails, but not between queued prompts', async (t) => {
+  const env = await makeEnv(t);
+  const told = [];
+  env.service.notify = (message) => told.push(message);
+  const project = await ready(env, { name: 'Notifier' });
+  env.service.prompt(project.id, 'Add a page');
+  await env.service.idle();
+  assert.equal(told.length, 1);
+  assert.equal(told[0].kind, 'done');
+  assert.equal(told[0].title, 'Notifier');
+  assert.match(told[0].body, /^Finished: /);
+  assert.equal(told[0].url, `/#project-${project.id}`);
+
+  // Planning replies are questions for the owner.
+  const planned = env.service.create({ name: 'Asker', idea: 'A recipe box' });
+  await env.service.idle();
+  assert.equal(told.at(-1).kind, 'asks');
+  assert.equal(told.at(-1).url, `/#project-${planned.id}`);
+});
+
+test('a reply in progress can be stopped; it is marked stopped, sends no notice, and the project is free again', async (t) => {
+  const env = await makeEnv(t);
+  const told = [];
+  env.service.notify = (message) => told.push(message);
+  const project = await ready(env, { name: 'Stopper' });
+  assert.throws(() => env.service.stop(project.id), { status: 409 });
+
+  // Claude that never answers until it is told to stop.
+  const real = env.service.exec;
+  env.service.exec = (cmd, args, options = {}) => (cmd === 'claude' ? new Promise((resolve) => options.signal.addEventListener('abort', () => resolve({ code: 1, stdout: '', stderr: '', aborted: true }))) : real(cmd, args, options));
+  env.service.prompt(project.id, 'Take forever');
+  await new Promise((done) => setTimeout(done, 50));
+  assert.deepEqual(env.service.stop(project.id), { ok: true });
+  await env.service.idle();
+  env.service.exec = real;
+
+  const detail = env.service.detail(project.id);
+  assert.equal(detail.busy, false);
+  assert.equal(detail.runs.at(-1).status, 'stopped');
+  assert.equal(told.length, 0);
+  assert.throws(() => env.service.stop(project.id), { status: 409 });
+});
+
+test('analytics show daily requests for a live app, and visitors once it has its own address', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Counted' });
+  let seen = await env.service.analytics(project.id);
+  assert.equal(seen.traffic.periodDays, 30);
+  assert.equal(seen.traffic.days.length, 30);
+  assert.equal(seen.traffic.requests, seen.traffic.days.reduce((sum, day) => sum + day.requests, 0));
+  assert.ok(seen.traffic.errors > 0);
+  // On its workers.dev address there is no domain to count visitors on.
+  assert.equal(seen.visitors, null);
+
+  // The domain's plan may only reach back a week; the span follows it.
+  env.state.visitorDays = 7;
+  await env.service.setDomain(project.id, 'app.example.com');
+  await env.service.idle();
+  seen = await env.service.analytics(project.id);
+  assert.equal(seen.visitors.domain, 'app.example.com');
+  assert.equal(seen.visitors.periodDays, 7);
+  assert.equal(seen.visitors.days.length, 7);
+  assert.equal(seen.visitors.visits, seen.visitors.days.reduce((sum, day) => sum + day.visits, 0));
+  assert.deepEqual(seen.visitors.countries[0], { name: 'CA', visits: 310, requests: 1860 });
+  assert.equal(seen.visitors.pages[0].name, '/');
+
+  // A token without the permission loses the visitor half only.
+  env.state.fail.visitors = 'not authorized for that account';
+  seen = await env.service.analytics(project.id);
+  assert.match(seen.visitors.error, /not authorized/);
+  assert.equal(seen.traffic.days.length, 30);
+});
+
+test('a project can be renamed without touching its folder, repository or address', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Recipe Box' });
+  const renamed = env.service.rename(project.id, '  Family Recipes ');
+  assert.equal(renamed.name, 'Family Recipes');
+  assert.equal(renamed.slug, project.slug);
+  assert.equal(env.service.dir(renamed), env.service.dir(project));
+  assert.throws(() => env.service.rename(project.id, ' '), { status: 400 });
+  assert.throws(() => env.service.rename(project.id, 'x'.repeat(61)), { status: 400 });
+  assert.throws(() => env.service.rename('nope', 'Name'), { status: 404 });
+});
+
+test('versions are numbered from the first, and a project says which one it is on', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Numbers' });
+  env.service.prompt(project.id, 'add a page');
+  await env.service.idle();
+  const versions = await env.service.versions(project.id);
+  assert.equal(versions[0].number, versions.length);
+  assert.equal(versions.at(-1).number, 1);
+  // The number is counted in the background, so it is there on the second look.
+  env.service.detail(project.id);
+  await new Promise((done) => setTimeout(done, 300));
+  assert.equal(env.service.detail(project.id).versions.current, versions.length);
+});
+
+test('mentioning another project tells Claude where its files are', async (t) => {
+  const env = await makeEnv(t);
+  const other = await ready(env, { name: 'Recipe Box' });
+  const project = await ready(env, { name: 'Meal Planner' });
+  env.service.prompt(project.id, `Use the same colours as @${other.slug} please, not @nobody or @${project.slug}`);
+  await env.service.idle();
+  const sent = env.state.execs.findLast((call) => call.cmd === 'claude').input;
+  assert.ok(sent.includes(`@${other.slug} is "Recipe Box". Its files are in ${env.service.dir(other)}`));
+  assert.ok(!sent.includes(env.service.dir(project) + '.'));
+  assert.match(sent, /Never change anything outside this project/);
+  // What is shown in the conversation is only what was typed.
+  assert.ok(!env.service.detail(project.id).runs.findLast((run) => run.kind === 'prompt').prompt.includes('Its files are in'));
+  assert.ok(Array.isArray(env.service.commands()) && env.service.commands().length > 0);
+});
+
+test('the model a project uses can be changed, and the next message runs on it', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Models' });
+  assert.equal(env.service.setModel(project.id, 'sonnet').model, 'sonnet');
+  env.service.prompt(project.id, 'add a page');
+  await env.service.idle();
+  const { args } = env.state.execs.findLast((call) => call.cmd === 'claude');
+  assert.equal(args[args.indexOf('--model') + 1], 'sonnet');
+  assert.equal(env.service.setModel(project.id, '').model, null);
+  assert.throws(() => env.service.setModel(project.id, 'gpt'), { status: 400 });
+});

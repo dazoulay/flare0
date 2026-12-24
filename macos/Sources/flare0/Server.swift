@@ -1,0 +1,163 @@
+import Foundation
+
+// The flare0 server, run with the Node that ships inside the app. The shell starts it, learns its
+// address, and stops it on quit. The server also stops by itself if the shell disappears, because
+// it watches the pipe the shell holds open to it.
+final class Server {
+  enum State: Equatable {
+    case starting
+    case running(URL)
+    case stopped(String)
+  }
+
+  // The port the app asks for first, so the interface keeps one address, and with it what the
+  // web view remembers for that address, from one launch to the next.
+  static let preferredPort: UInt16 = 8789
+
+  private(set) var state: State = .starting
+  var onChange: ((State) -> Void)?
+
+  private var process: Process?
+  private var input: Pipe?
+  private var output = ""
+  private var stopping = false
+  private let log: FileHandle?
+
+  let dataDirectory: URL
+  let logFile: URL
+
+  init() {
+    let files = FileManager.default
+    let support = files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    dataDirectory = support.appendingPathComponent("flare0", isDirectory: true)
+    let logs = files.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Logs/flare0", isDirectory: true)
+    try? files.createDirectory(at: logs, withIntermediateDirectories: true)
+    logFile = logs.appendingPathComponent("server.log")
+    // One launch per file: the last one is what explains a failure.
+    files.createFile(atPath: logFile.path, contents: nil)
+    log = try? FileHandle(forWritingTo: logFile)
+  }
+
+  func start() {
+    stopping = false
+    output = ""
+    set(.starting)
+    guard let resources = Bundle.main.resourceURL else { return set(.stopped("The app's files could not be found.")) }
+    let node = resources.appendingPathComponent("node/bin/node")
+    let script = resources.appendingPathComponent("server/bin/flare0.js")
+    guard FileManager.default.isExecutableFile(atPath: node.path), FileManager.default.fileExists(atPath: script.path) else {
+      return set(.stopped("This copy of flare0 is incomplete. Download it again from flare0.app."))
+    }
+
+    let port = Server.freePort(preferring: Server.preferredPort)
+    let process = Process()
+    process.executableURL = node
+    process.arguments = ["--disable-warning=ExperimentalWarning", script.path]
+    process.environment = environment(nodeBin: node.deletingLastPathComponent(), port: port)
+    process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+
+    let input = Pipe()
+    let output = Pipe()
+    process.standardInput = input
+    process.standardOutput = output
+    process.standardError = output
+    output.fileHandleForReading.readabilityHandler = { [weak self] handle in
+      let data = handle.availableData
+      guard !data.isEmpty else { return }
+      DispatchQueue.main.async { self?.read(data, port: port) }
+    }
+    process.terminationHandler = { [weak self] finished in
+      output.fileHandleForReading.readabilityHandler = nil
+      DispatchQueue.main.async { self?.ended(finished) }
+    }
+
+    do {
+      try process.run()
+      self.process = process
+      self.input = input
+    } catch {
+      set(.stopped("flare0 could not start: \(error.localizedDescription)"))
+    }
+  }
+
+  func stop() {
+    stopping = true
+    guard let process, process.isRunning else { return }
+    process.terminate()
+    // Previews are stopped by the server on its way out; give it a moment, then insist.
+    let deadline = Date().addingTimeInterval(3)
+    while process.isRunning && Date() < deadline { usleep(50_000) }
+    if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+  }
+
+  // The last lines the server wrote, for showing when it stops unexpectedly.
+  func recentOutput(lines: Int = 12) -> String {
+    output.split(separator: "\n").suffix(lines).joined(separator: "\n")
+  }
+
+  private func set(_ next: State) {
+    state = next
+    onChange?(next)
+  }
+
+  private func read(_ data: Data, port: UInt16) {
+    log?.write(data)
+    output += String(decoding: data, as: UTF8.self)
+    if output.count > 20_000 { output = String(output.suffix(10_000)) }
+    if state == .starting, output.contains("flare0 is running at"), let url = URL(string: "http://127.0.0.1:\(port)/") {
+      set(.running(url))
+    }
+  }
+
+  private func ended(_ finished: Process) {
+    process = nil
+    input = nil
+    if stopping { return }
+    let detail = recentOutput()
+    set(.stopped(detail.isEmpty ? "flare0 stopped unexpectedly (code \(finished.terminationStatus))." : detail))
+  }
+
+  // An app opened from Finder is given almost no PATH. Until every tool ships inside the app, the
+  // server finds git, Claude Code, the GitHub CLI and cloudflared in the usual places they install to.
+  private func environment(nodeBin: URL, port: UInt16) -> [String: String] {
+    var env = ProcessInfo.processInfo.environment
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    let places = [nodeBin.path, "\(home)/.local/bin", "\(home)/.claude/local", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+    env["PATH"] = places.joined(separator: ":")
+    env["HOST"] = "127.0.0.1"
+    env["PORT"] = String(port)
+    env["FLARE0_SHELL"] = "1"
+    env["FLARE0_DATA_DIR"] = dataDirectory.path
+    // Phone access is switched on from the app, never inherited from whatever started it.
+    for name in ["FLARE0_PASSWORD", "FLARE0_USER", "FLARE0_NO_PASSWORD", "FLARE0_TUNNEL", "FLARE0_TUNNEL_NAME", "FLARE0_TERMINAL"] { env[name] = nil }
+    return env
+  }
+
+  // The preferred port when nothing else has it, otherwise one the system picks.
+  static func freePort(preferring preferred: UInt16) -> UInt16 {
+    bind(port: preferred) ?? bind(port: 0) ?? preferred
+  }
+
+  private static func bind(port: UInt16) -> UInt16? {
+    let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+    guard descriptor >= 0 else { return nil }
+    defer { close(descriptor) }
+    // As Node asks for it, so a port the last launch has only just let go of counts as free.
+    var reuse: Int32 = 1
+    setsockopt(descriptor, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+    var address = sockaddr_in()
+    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_port = port.bigEndian
+    address.sin_addr.s_addr = inet_addr("127.0.0.1")
+    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+    let bound = withUnsafePointer(to: &address) { pointer in
+      pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(descriptor, $0, length) }
+    }
+    guard bound == 0 else { return nil }
+    let named = withUnsafeMutablePointer(to: &address) { pointer in
+      pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(descriptor, $0, &length) }
+    }
+    return named == 0 ? UInt16(bigEndian: address.sin_port) : nil
+  }
+}

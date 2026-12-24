@@ -1,0 +1,202 @@
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { spoken } from './claude.js';
+import { exec as realExec } from './util.js';
+
+const json = (body, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const ok = (result) => json({ success: true, errors: [], result });
+const cfError = (message, status) => json({ success: false, errors: [{ message }] }, status);
+
+// In-memory stand-ins for Cloudflare, GitHub, Wrangler and Claude Code. Git stays real:
+// each fake GitHub repo is a bare repository on disk, so pushes are exercised for real.
+export function createFakes(root, { delayMs = 0 } = {}) {
+  const state = {
+    workers: new Set(),
+    d1: new Map(),
+    repos: new Map(),
+    usage: {},
+    calls: [],
+    execs: [],
+    launches: [],
+    tmux: new Map(),
+    fail: {},
+    hold: null,
+    claudeEdits: true,
+    sessions: 0,
+  };
+  const pause = () => (delayMs ? new Promise((done) => setTimeout(done, delayMs)) : null);
+
+  async function fetch(url, init = {}) {
+    const target = new URL(url);
+    const method = init.method ?? 'GET';
+    const body = init.body ? JSON.parse(init.body) : null;
+    state.calls.push({ method, url: String(url), headers: init.headers ?? {}, body });
+
+    if (target.host === 'api.github.com') {
+      if (state.fail.github) return json({ message: 'Bad credentials' }, 401);
+      if (target.pathname === '/user') return json({ login: 'demo', id: 1 });
+      if (target.pathname === '/user/repos' && method === 'POST') {
+        if (state.repos.has(body.name)) {
+          return json({ message: 'Repository creation failed.', errors: [{ message: 'name already exists on this account' }] }, 422);
+        }
+        const path = join(root, 'remotes', `${body.name}.git`);
+        mkdirSync(path, { recursive: true });
+        execFileSync('git', ['init', '--bare', '-b', 'main', path]);
+        state.repos.set(body.name, { path, private: body.private });
+        return json({ full_name: `demo/${body.name}`, html_url: `https://github.com/demo/${body.name}`, clone_url: path }, 201);
+      }
+    }
+
+    if (target.host === 'api.cloudflare.com') {
+      const path = target.pathname.replace('/client/v4', '');
+      let match;
+      if (path === '/user/tokens/verify') {
+        return state.fail.cfVerify ? cfError('Invalid API Token', 401) : ok({ status: 'active' });
+      }
+      if (path === '/zones') return state.fail.zones ? cfError('Forbidden', 403) : ok((state.zones ?? ['example.com']).map((name) => ({ name, id: `zone-${name}` })));
+      if (path === '/accounts') return ok(state.accounts ?? [{ id: 'acct_demo', name: 'Demo account' }]);
+      if (path === '/graphql') {
+        if (state.fail.usage) return json({ data: null, errors: [{ message: state.fail.usage }] });
+        // Simulated numbers, steady enough to look like an app with some use.
+        const lastDays = (count) => Array.from({ length: count }, (_, back) => new Date(Date.now() - (count - 1 - back) * 86_400_000).toISOString().slice(0, 10));
+        if (body.variables.script) {
+          const days = state.workers.has(body.variables.script) ? lastDays(30).map((date, at) => ({ dimensions: { date }, sum: { requests: 400 + ((at * 137) % 500), errors: at % 9 === 0 ? 3 : 0, cpuTimeUs: 2_000_000 + at * 50_000 } })) : [];
+          return json({ data: { viewer: { accounts: [{ workersInvocationsAdaptive: days }] } }, errors: null });
+        }
+        if (body.variables.zone) {
+          if (state.fail.visitors) return json({ data: null, errors: [{ message: state.fail.visitors }] });
+          if (!body.variables.host) return json({ data: { viewer: { zones: [{ settings: { httpRequestsAdaptiveGroups: { enabled: true, maxDuration: (state.visitorDays ?? 30) * 86_400, notOlderThan: 90 * 86_400 } } }] } }, errors: null });
+          const span = Math.round((new Date(body.variables.until) - new Date(body.variables.since)) / 86_400_000);
+          const groups = body.query.includes('clientCountryName')
+            ? [['CA', 310], ['US', 120], ['FR', 40]].map(([name, visits]) => ({ count: visits * 6, sum: { visits }, dimensions: { clientCountryName: name } }))
+            : body.query.includes('clientRequestPath')
+              ? [['/', 900], ['/about', 240], ['/pricing', 130]].map(([name, count]) => ({ count, sum: { visits: Math.round(count / 3) }, dimensions: { clientRequestPath: name } }))
+              : lastDays(span).map((date, at) => ({ count: 180 + ((at * 53) % 140), sum: { visits: 12 + ((at * 7) % 15) }, dimensions: { date } }));
+          return json({ data: { viewer: { zones: [{ httpRequestsAdaptiveGroups: groups }] } }, errors: null });
+        }
+        const rows = body.variables.scripts
+          .filter((name) => state.workers.has(name))
+          .map((name) => ({
+            dimensions: { scriptName: name },
+            sum: state.usage[name] ?? { requests: name.length * 12_500, errors: name.length, cpuTimeUs: name.length * 9_000_000 },
+          }));
+        return json({ data: { viewer: { accounts: [{ workersInvocationsAdaptive: rows }] } }, errors: null });
+      }
+      if (path.endsWith('/workers/scripts') && method === 'GET') return ok([...state.workers].map((id) => ({ id })));
+      if (path.endsWith('/workers/subdomain')) return ok({ subdomain: 'demo' });
+      if ((match = path.match(/\/workers\/scripts\/([^/]+)$/)) && method === 'DELETE') {
+        if (state.fail.deleteWorker) return cfError(state.fail.deleteWorker, 500);
+        return state.workers.delete(match[1]) ? ok(null) : cfError('Worker not found', 404);
+      }
+      if (path.endsWith('/d1/database') && method === 'POST') {
+        const uuid = randomUUID();
+        state.d1.set(uuid, body.name);
+        return ok({ uuid, name: body.name });
+      }
+      if ((match = path.match(/\/d1\/database\/([^/]+)$/)) && method === 'DELETE') {
+        return state.d1.delete(match[1]) ? ok(null) : cfError('Database not found', 404);
+      }
+    }
+    return cfError(`Unhandled fake request: ${method} ${url}`, 500);
+  }
+
+  async function exec(cmd, args, options = {}) {
+    if (cmd === 'claude') options = { ...options, input: spoken(options.input) };
+    state.execs.push({ cmd, args, cwd: options.cwd, env: options.env ?? {}, input: options.input });
+    if (cmd === 'git') return realExec(cmd, args, options);
+
+    if (cmd === 'tmux') {
+      const rest = args.slice(2);
+      const at = (flag) => rest[rest.indexOf(flag) + 1]?.replace(/^=|:$/g, '');
+      if (rest.includes('new-session')) {
+        if (state.fail.tmux) return { code: 1, stdout: '', stderr: state.fail.tmux };
+        state.tmux.set(at('-s'), { typed: [], command: rest.slice(rest.indexOf('claude')), size: [at('-x'), at('-y')] });
+        return { code: 0, stdout: '', stderr: '' };
+      }
+      const session = state.tmux.get(at('-t'));
+      if (rest[0] === 'kill-session') state.tmux.delete(at('-t'));
+      else if (!session) return { code: 1, stdout: '', stderr: "can't find session" };
+      else if (rest[0] === 'send-keys') session.typed.push(rest.includes('-l') ? rest.at(-1) : `<${rest.at(-1)}>`);
+      else if (rest[0] === 'resize-window') session.size = [at('-x'), at('-y')];
+      else if (rest.includes('display-message')) {
+        const typed = session.typed.join('');
+        return { code: 0, stdout: `${2 + typed.length} 2\n\x1b[1mClaude Code\x1b[0m (simulated)\n\n\x1b[32m❯\x1b[0m ${typed}\n\n`, stderr: '' };
+      } else if (rest[0] === 'capture-pane') return { code: 0, stdout: 'An earlier line\nAnother earlier line\n', stderr: '' };
+      return { code: 0, stdout: '', stderr: '' };
+    }
+
+    await pause();
+    if (state.hold) await state.hold;
+
+    if (cmd === 'gh') {
+      if (state.fail.gh) return { code: 1, stdout: '', stderr: 'not logged in' };
+      return { code: 0, stdout: 'gh-cli-secret\n', stderr: '' };
+    }
+
+    if (cmd === 'npx' && args.includes('auth')) {
+      if (state.fail.wrangler) return { code: 1, stdout: '', stderr: 'Not logged in' };
+      return { code: 0, stdout: 'wrangler-oauth-secret\n', stderr: '' };
+    }
+
+    if (cmd === 'npx') {
+      if (state.fail.deploy) return { code: 1, stdout: '', stderr: state.fail.deploy };
+      const name = readFileSync(join(options.cwd, 'wrangler.toml'), 'utf8').match(/^name = "(.+)"$/m)[1];
+      state.workers.add(name);
+      const url = state.noUrlInOutput ? '' : `  https://${name}.demo.workers.dev\n`;
+      return { code: 0, stdout: `Uploaded ${name}\nDeployed ${name} triggers\n${url}`, stderr: '' };
+    }
+
+    if (cmd === 'claude') {
+      if (state.fail.claude) {
+        return { code: 1, stdout: JSON.stringify({ type: 'result', is_error: true, result: state.fail.claude }), stderr: '' };
+      }
+      if (args.includes('--resume') && state.fail.resume) {
+        return { code: 1, stdout: '', stderr: 'No conversation found with session ID' };
+      }
+      if (options.input.startsWith('Name this app idea')) {
+        return { code: 0, stdout: JSON.stringify({ type: 'result', is_error: false, result: state.suggestedName ?? 'Fresh Idea', session_id: 'naming' }), stderr: '' };
+      }
+      const planning = args.join(' ').includes('grilling session');
+      if (state.claudeEdits) appendFileSync(join(options.cwd, planning ? 'CONTEXT.md' : 'NOTES.md'), `- ${options.input}\n`);
+      // Tests can have the simulated Claude write particular files.
+      for (const [path, text] of Object.entries(state.claudeWrites ?? {})) {
+        mkdirSync(dirname(join(options.cwd, path)), { recursive: true });
+        writeFileSync(join(options.cwd, path), text);
+      }
+      const sessionId = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : `session-${++state.sessions}`;
+      const text = planning
+        ? '❓ Q1 - Who is it for: just you, or will other people sign in?\n\n➡️ Start with just you. It keeps the first version small.\n\n❓ Q2 - What is the one thing it must do on day one?\n\n➡️ Pick the single screen you would open most.'
+        : `Done: ${options.input}`;
+      const file = join(options.cwd, planning ? 'CONTEXT.md' : 'NOTES.md');
+      const stream = [
+        { type: 'assistant', message: { content: [{ type: 'text', text: 'Let me look at the project.' }, { type: 'tool_use', name: 'Read', input: { file_path: join(options.cwd, 'src/index.js') } }] } },
+        ...(state.claudeEdits ? [{ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Edit', input: { file_path: file } }] } }] : []),
+        { type: 'assistant', message: { content: [{ type: 'text', text }] } },
+        { type: 'result', subtype: 'success', is_error: false, result: text, session_id: sessionId },
+      ];
+      const stdout = stream.map((message) => JSON.stringify(message)).join('\n') + '\n';
+      // Delivered in two ragged pieces, the way a real pipe splits lines.
+      options.onStdout?.(stdout.slice(0, 40));
+      options.onStdout?.(stdout.slice(40));
+      return { code: 0, stdout, stderr: '' };
+    }
+
+    const missing = new Error(`spawn ${cmd} ENOENT`);
+    missing.code = 'ENOENT';
+    throw missing;
+  }
+
+  function launch(cmd, args, options = {}) {
+    let finish;
+    const exited = new Promise((resolve) => (finish = resolve));
+    const entry = { cmd, args, cwd: options.cwd, stopped: false };
+    state.launches.push(entry);
+    queueMicrotask(() => options.onOutput?.('Ready on http://localhost'));
+    return { exited, stop: () => ((entry.stopped = true), finish()) };
+  }
+
+  return { fetch, exec, launch, state };
+}
