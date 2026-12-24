@@ -298,7 +298,7 @@ export function createFakes(root, { delayMs = 0, fresh = false } = {}) {
       return { exited, stop };
     };
     if (cmd === 'claude' && args[0] === 'auth') return signIn("Opening browser to sign in…\nIf the browser didn't open, visit:\nhttps://claude.ai/oauth/authorize?demo\n", () => (state.claudeSignedIn = true));
-    if (cmd === 'gh') return signIn('! First copy your one-time code: FLAR-E000\nOpen this URL to continue in your web browser: https://github.com/login/device\n', () => delete state.fail.gh);
+    if (cmd === 'gh') return signIn('! One-time code (FLAR-E000) copied to clipboard\nOpen this URL to continue in your web browser: https://github.com/login/device\n', () => delete state.fail.gh);
     if (cmd === 'npx' && args.includes('login')) return signIn('Attempting to login via OAuth...\nVisit this link to authenticate: https://dash.cloudflare.com/oauth2/auth?demo\n', () => delete state.fail.wrangler);
     if (cmd === 'cloudflared' && args[1] === 'login') {
       return signIn('Please open the following URL and log in with your Cloudflare account:\n\nhttps://dash.cloudflare.com/argotunnel?demo\n', () => {

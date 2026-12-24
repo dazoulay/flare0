@@ -124,7 +124,8 @@ export class Welcome {
         onOutput: (text) => {
           said = (said + text).slice(-6000);
           // GitHub gives a short code to type on its page; the others give only a page.
-          job.code ??= said.match(/one-time code: ([A-Z0-9]{4}-[A-Z0-9]{4})/)?.[1] ?? null;
+          // Its wording has changed between versions of gh: "one-time code: ABCD-1234", then "One-time code (ABCD-1234)".
+          job.code ??= said.match(/one-time code\W{1,3}([A-Z0-9]{4}-[A-Z0-9]{4})/i)?.[1] ?? null;
           job.url ??= said.match(/https:\/\/(?:github\.com\/login\/device|claude\.(?:ai|com)\/\S*oauth\S*|dash\.cloudflare\.com\/oauth2\/\S+)/)?.[0] ?? null;
         },
       });

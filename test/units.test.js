@@ -474,3 +474,22 @@ test('starting with the computer writes a launcher that repeats this start, and 
   assert.throws(() => windows.set(true), /not available/);
   rmSync(home, { recursive: true, force: true });
 });
+
+test('the GitHub sign-in finds the code in either wording gh has used', async () => {
+  const { Welcome } = await import('../src/welcome.js');
+  for (const said of ['! First copy your one-time code: ABCD-1234\n', '! One-time code (ABCD-1234) copied to clipboard\n']) {
+    const welcome = new Welcome({
+      store: { getSetting: () => null },
+      settings: { summary: () => ({ cloudflare: {}, github: {}, ai: {} }) },
+      exec: async () => ({ stdout: '{"loggedIn":false}' }),
+      launch: (cmd, args, { onOutput }) => {
+        onOutput(`${said}Open this URL to continue in your web browser: https://github.com/login/device\n`);
+        return { exited: new Promise(() => {}), stop() {} };
+      },
+    });
+    welcome.signIn('github');
+    const { job } = (await welcome.status()).github;
+    assert.equal(job.code, 'ABCD-1234');
+    assert.equal(job.url, 'https://github.com/login/device');
+  }
+});
