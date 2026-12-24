@@ -55,7 +55,8 @@ Everything is set with environment variables.
 | `FLARE0_TERMINAL` | off | Set to `1` to allow Terminal sessions from other devices (always allowed on this machine) |
 | `FLARE0_TOOLS` | none | Extra Claude Code tools the chat may use, comma-separated, such as `mcp__chrome-devtools` to let it open pages in a browser you have set up in Claude Code. Anyone who can sign in to flare0 can then use them |
 | `FLARE0_REPO_PREFIX` | `flare0-` | Put in front of each project's name to form its GitHub repository name. Set it empty for no prefix |
-| `FLARE0_DATA_DIR` | `~/.flare0` | Database and project working copies |
+| `FLARE0_DATA_DIR` | `~/.flare0` | The database, and the project folders unless another folder is chosen in Settings |
+| `FLARE0_SKILLS` | none | A folder holding a Claude Code plugin of skills to hand to every turn, such as a copy of [Matt Pocock's skills](https://github.com/mattpocock/skills). New projects are then set up from its own starting files. The Mac app sets this to the copy it carries |
 
 ## Security
 

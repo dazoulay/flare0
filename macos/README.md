@@ -12,9 +12,9 @@ macos/smoke.sh        # opens it and checks its window and its tools came up
 open macos/build/flare0.app
 ```
 
-The first build downloads Node, git, the GitHub CLI, cloudflared and Wrangler at the versions pinned at the top of `build.sh`, checks each against its publisher's checksum, and keeps them in `macos/.cache`. What ships inside the app, and under which license, is in [NOTICES.md](NOTICES.md).
+The first build downloads Node, git, the GitHub CLI, cloudflared, Wrangler and Matt Pocock's skills at the versions pinned at the top of `build.sh`, checks each against its publisher's checksum, and keeps them in `macos/.cache`. What ships inside the app, and under which license, is in [NOTICES.md](NOTICES.md).
 
-The app keeps its data in `~/Library/Application Support/flare0`, apart from the command-line version's `~/.flare0`. Pasted keys and the phone access password go in the macOS Keychain, under the service `app.flare0`. The server's output is in `~/Library/Logs/flare0/server.log`.
+The app keeps its data in `~/Library/Application Support/flare0`, apart from the command-line version's `~/.flare0`. Projects go in the folder chosen at the end of the welcome. Pasted keys and the phone access password go in the macOS Keychain, under the service `app.flare0`. The server's output is in `~/Library/Logs/flare0/server.log`.
 
 To work on what the app adds to the interface (the welcome, phone access) without building anything, run the server as the app would, with every outside service faked:
 
@@ -26,7 +26,7 @@ FLARE0_SHELL=1 npm run demo
 
 | Part | What it is |
 | --- | --- |
-| `Sources/flare0` | The shell, in Swift: the window, the menu bar icon, starting and stopping the server, the Keychain, updates |
+| `Sources/flare0` | The shell, in Swift: the window, the menu bar icon, starting and stopping the server, the Keychain, opening at login, updates |
 | `build.sh` | Fetches the tools, builds the shell, and assembles `flare0.app` |
 | `smoke.sh` | Opens the built app and checks it from outside |
 | `release.sh` | Signs, notarizes, and makes the download and the update list |
@@ -34,7 +34,7 @@ FLARE0_SHELL=1 npm run demo
 | `update-key.txt` | The public half of the key updates are signed with |
 | `wrangler/` | The pinned Wrangler that ships in the app |
 
-The shell starts the server with `FLARE0_SHELL=1`, which turns on the welcome and phone access and turns off what does not belong in an app (opening at login through launchd, the terminal). It also sets `FLARE0_WRANGLER` to the Wrangler inside the app and `FLARE0_KEYCHAIN` to the app's own program, which the server runs as `flare0 keychain get|set|delete <name>` to reach the Keychain. The server stops by itself when the shell goes away.
+The shell starts the server with `FLARE0_SHELL=1`, which turns on the welcome and phone access and turns off what does not belong in an app (opening at login through launchd, the terminal). It also sets `FLARE0_WRANGLER` to the Wrangler inside the app and `FLARE0_KEYCHAIN` to the app's own program, which the server runs as `flare0 keychain get|set|delete <name>` to reach the Keychain. `FLARE0_APP` is the same program, run as `flare0 login-item status|on|off` for the switch that opens flare0 when the Mac starts, and `FLARE0_SKILLS` is the folder of skills inside the app, which goes with every turn Claude takes. The server stops by itself when the shell goes away.
 
 ## Releasing
 
