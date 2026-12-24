@@ -154,7 +154,7 @@ export async function settingsView(my) {
   });
 
   const claudeReady = ai.mode === 'subscription' || ai.apiKeySet;
-  const theme = pref.get('theme', 'dark');
+  const theme = pref.get('theme', 'auto');
   const done = [cloudflare.configured, github.configured, claudeReady].filter(Boolean).length;
 
   // Notifications are switched on per device, since each one has to give its own permission.

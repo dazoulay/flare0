@@ -2,7 +2,7 @@
 // order, and one button. The screen watches for the thing to be done and moves on by itself.
 
 import { api } from '../api.js';
-import { announce, focusHeading, h, setTitle, toast, view } from '../dom.js';
+import { announce, focusHeading, glyph, h, setTitle, toast, view } from '../dom.js';
 import { pref } from '../format.js';
 import { drawTabs } from '../home.js';
 import { nav } from '../nav.js';
@@ -44,6 +44,28 @@ async function copy(text) {
     field.remove();
   }
 }
+
+// The welcome follows the Mac's light or dark appearance. This switches to the other one, and
+// the choice is the same one Settings shows under Appearance.
+const otherTheme = () => (window.themeShown() === 'dark' ? 'light' : 'dark');
+function paintSwitch(button) {
+  const other = otherTheme();
+  button.replaceChildren(glyph(other === 'light' ? 'sun' : 'moon'));
+  button.title = `Switch to ${other}`;
+  button.setAttribute('aria-label', `Switch to ${other} appearance`);
+}
+function themeSwitch() {
+  const button = h('button', { class: 'theme-switch', type: 'button' });
+  button.addEventListener('click', () => {
+    const other = otherTheme();
+    pref.set('theme', other);
+    window.applyTheme(other);
+  });
+  paintSwitch(button);
+  return button;
+}
+// Keeps the switch on screen in step, also when the Mac itself changes appearance.
+window.addEventListener('themechange', () => document.querySelectorAll('.theme-switch').forEach(paintSwitch));
 
 // Which screen comes next, read from what is already done.
 function current(status) {
@@ -136,6 +158,7 @@ export async function welcomeView(my) {
     return h(
       'div',
       { class: 'welcome' },
+      themeSwitch(),
       at >= 0 ? [h('div', { class: 'progress', role: 'img', 'aria-label': `Step ${at + 1} of ${STEPS.length}` }, STEPS.map((_, i) => h('span', { class: i < at ? 'on' : i === at ? 'now' : '' }))), h('p', { class: 'muted step' }, `Step ${at + 1} of ${STEPS.length}`)] : null,
       h('h1', {}, title),
       body,

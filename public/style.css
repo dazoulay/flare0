@@ -27,7 +27,7 @@
   font-size: 100%;
 }
 
-/* Dark is the design's home. Settings can pin light, or follow the device with data-theme='auto'. */
+/* Dark is the design's home. data-theme='auto', which is where a new flare0 starts, follows the device; Settings can pin light or dark. */
 :root[data-theme='light'] {
   color-scheme: light;
   --bg: #f1f2f5;
@@ -589,6 +589,9 @@ button.file { width: 100%; min-height: 2.5rem; justify-content: flex-start; padd
 body.setup #side, body.setup #tabs, body.setup .grip { display: none !important; }
 body.setup { padding-left: 0 !important; }
 body.setup #view { max-width: 36rem !important; }
+.theme-switch { position: fixed; z-index: 5; top: max(0.9rem, env(safe-area-inset-top)); right: max(0.9rem, env(safe-area-inset-right)); width: 2.75rem; min-height: 2.75rem; padding: 0; display: grid; place-items: center; border-radius: 50%; background: var(--field); color: var(--muted); }
+.theme-switch:hover { color: var(--text); }
+.theme-switch .glyph { width: 1.25rem; height: 1.25rem; }
 .welcome { margin: auto 0; padding: 1.5rem 0; display: flex; flex-direction: column; gap: 1rem; }
 .welcome h1 { font-size: 1.9rem; letter-spacing: -0.03em; line-height: 1.15; }
 .welcome h1 .brand img { width: 2.4rem; height: 2.4rem; border-radius: 0.65rem; }
