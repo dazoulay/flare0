@@ -11,6 +11,7 @@ const TYPES = {
   '.svg': 'image/svg+xml',
   '.webmanifest': 'application/manifest+json',
   '.png': 'image/png',
+  '.md': 'text/markdown; charset=utf-8',
 };
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 const IP_ADDRESS = /^(\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:]+\])$/i;
@@ -173,6 +174,7 @@ export function createApp({ service, settings, push = null, autostart = null, aw
         else if (b === 'account' && !c && method === 'PUT') await welcome.chooseAccount((await readJson(req)).id);
         else if (b === 'key' && !c && method === 'PUT') await welcome.useKey((await readJson(req)).apiKey);
         else if (b === 'skip-domain' && !c && method === 'POST') welcome.skipDomain();
+        else if (b === 'terms' && !c && method === 'POST') welcome.acceptTerms();
         else if (b === 'finish' && !c && method === 'POST') return welcome.finish();
         else if (b === 'look-around' && !c && lookAround && method === 'POST') return lookAround.start();
         else if (b === 'look-around' && !c && lookAround && method === 'DELETE') lookAround.stop();
@@ -368,6 +370,8 @@ export function createApp({ service, settings, push = null, autostart = null, aw
     const tagged = path !== url.pathname;
     let file = resolve(root, `.${path === '/' ? '/index.html' : path}`);
     if (!file.startsWith(root + sep)) throw new HttpError(403, 'Forbidden');
+    // The terms of use are the one file served from beside the interface, where the licence also is.
+    if (path === '/terms.md') file = resolve(root, '..', 'TERMS.md');
     let content;
     try {
       content = await readFile(file);

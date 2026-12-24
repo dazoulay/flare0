@@ -40,7 +40,8 @@ async function serveApp(t, options = {}) {
   env.phone.door = server.door;
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   t.after(() => new Promise((done) => (server.closeAllConnections(), server.close(done))));
-  return { env, call: caller(`http://127.0.0.1:${server.address().port}`) };
+  const base = `http://127.0.0.1:${server.address().port}`;
+  return { env, base, call: caller(base) };
 }
 
 test('in the Mac app, wrangler is the copy that ships inside it; everywhere else it is reached through npx', () => {
@@ -139,6 +140,14 @@ test('the welcome fetches Claude Code, signs in to all three, and only then lets
   now = (await call('POST', '/api/welcome/skip-domain')).data;
   assert.equal(now.domain.skipped, true);
 
+  // Nothing is finished until the terms of use are agreed to, which is kept with their date.
+  assert.deepEqual([now.terms, now.returning], [false, false]);
+  const early = await call('POST', '/api/welcome/finish');
+  assert.equal(early.status, 400);
+  assert.match(early.data.error, /terms of use/);
+  assert.equal((await call('POST', '/api/welcome/terms')).data.terms, true);
+  assert.match(env.store.getSetting('terms_accepted'), /^\d{4}-\d\d-\d\d \d{4}-\d\d-\d\dT/);
+
   const finished = await call('POST', '/api/welcome/finish');
   assert.equal(finished.data.needed, false);
   assert.equal((await call('GET', '/api/session')).data.welcome, false);
@@ -212,7 +221,29 @@ test('an Anthropic API key stands in for signing in to Claude, and a domain on t
   for (const step of ['github', 'cloudflare']) await call('POST', `/api/welcome/signin/${step}`);
   await until(async () => (await call('GET', '/api/welcome')).data.cloudflare.connected, 'Cloudflare connected');
   assert.deepEqual((await call('GET', '/api/welcome')).data.domain, { domains: ['mine.example'], skipped: false });
+  await call('POST', '/api/welcome/terms');
   assert.equal((await call('POST', '/api/welcome/finish')).data.needed, false);
+});
+
+test('a flare0 set up before the terms of use came with it asks for them once, and serves them', async (t) => {
+  const { env, call, base } = await serveApp(t, { fresh: true });
+  env.store.setSetting('welcome_done', '1');
+  let now = (await call('GET', '/api/welcome')).data;
+  assert.deepEqual([now.needed, now.terms, now.returning], [true, false, true]);
+  assert.equal((await call('GET', '/api/session')).data.welcome, true);
+  assert.equal((await call('POST', '/api/projects', { name: 'Not Yet' })).status, 409);
+
+  const terms = await fetch(`${base}/terms.md`);
+  assert.equal(terms.headers.get('content-type'), 'text/markdown; charset=utf-8');
+  assert.match(await terms.text(), /^# flare0 terms of use[\s\S]*indemnify/);
+
+  now = (await call('POST', '/api/welcome/terms')).data;
+  assert.deepEqual([now.needed, now.terms], [false, true]);
+  const agreed = env.store.getSetting('terms_accepted');
+  await call('POST', '/api/welcome/terms');
+  assert.equal(env.store.getSetting('terms_accepted'), agreed);
+  assert.equal((await call('POST', '/api/projects', { name: 'Now' })).status, 201);
+  await env.service.idle();
 });
 
 test('phone access opens a way in that always asks for the password, and a tunnel that leads only there', async (t) => {

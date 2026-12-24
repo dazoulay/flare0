@@ -8,6 +8,7 @@ import { drawTabs } from '../home.js';
 import { nav } from '../nav.js';
 import { loadMachine, machineForm } from './machine.js';
 import { phoneCard } from './phone.js';
+import { termsSheet } from '../terms.js';
 import { session } from '../session.js';
 
 const CHECK_MS = 1500;
@@ -46,7 +47,7 @@ async function copy(text) {
 
 // Which screen comes next, read from what is already done.
 function current(status) {
-  if (pref.get('welcome', '') !== 'started') return 'intro';
+  if (pref.get('welcome', '') !== 'started' || !status.terms) return 'intro';
   if (!status.claude.installed) return 'install';
   if (!status.claude.ready) return 'claude';
   if (!status.github.connected) return 'github';
@@ -141,17 +142,50 @@ export async function welcomeView(my) {
     );
   };
 
+  const leave = () => {
+    session.info.welcome = false;
+    document.body.classList.remove('setup');
+    location.hash = '#inbox';
+    nav.route();
+  };
+
+  // Setting up starts with agreeing to the terms of use; the button waits for the tick.
+  const agreement = (label = 'Set up flare0') => {
+    const box = h('input', { type: 'checkbox', name: 'terms', checked: !!status.terms });
+    const start = h('button', { class: 'primary big', type: 'button', disabled: !status.terms }, label);
+    box.addEventListener('change', () => (start.disabled = !box.checked));
+    start.addEventListener('click', async () => {
+      start.disabled = true;
+      await act('POST', '/welcome/terms');
+      if (status.terms && !status.needed) return leave();
+      if (status.terms) pref.set('welcome', 'started');
+      draw();
+    });
+    return [
+      h('label', { class: 'choice' }, box, h('span', {}, 'I agree to the terms of use', h('small', {}, 'In short: what you make with flare0 is yours and is your responsibility, it must not be used to harm or deceive people, and it comes with no warranty.'))),
+      h('p', { class: 'muted' }, h('button', { class: 'linkish', type: 'button', onclick: termsSheet }, 'Read the terms of use')),
+      start,
+    ];
+  };
+
   const screens = {
     intro: () =>
-      frame(
-        'intro',
-        h('span', { class: 'brand' }, h('img', { src: '/icon.svg', alt: '' }), 'Welcome to flare0'),
-        h('p', { class: 'lead' }, 'Say what app you want. Claude plans it with you and builds it while you watch it run. When you like it, one button puts it on the internet.'),
-        h('p', { class: 'muted' }, 'Everything is yours. Your apps run on your own Cloudflare account, their code is kept on your own GitHub, and Claude works through your own Claude plan. Setting those up takes about ten minutes, and you only do it once.'),
-        h('button', { class: 'primary big', type: 'button', onclick: () => (pref.set('welcome', 'started'), draw()) }, 'Set up flare0'),
-        h('button', { class: 'big', type: 'button', onclick: lookAround }, 'Look around first'),
-        h('p', { class: 'muted center' }, 'Look around opens a pretend flare0 to try. Nothing in it is real, and nothing you make there is kept.'),
-      ),
+      status.returning
+        ? frame(
+            'intro',
+            h('span', { class: 'brand' }, h('img', { src: '/icon.svg', alt: '' }), 'One thing before you carry on'),
+            h('p', { class: 'lead' }, 'flare0 now comes with terms of use. Please read them and agree, and you are back where you were. Nothing of yours has changed.'),
+            agreement('Carry on'),
+          )
+        : frame(
+            'intro',
+            h('span', { class: 'brand' }, h('img', { src: '/icon.svg', alt: '' }), 'Welcome to flare0'),
+            h('p', { class: 'lead' }, 'Say what app you want. Claude plans it with you and builds it while you watch it run. When you like it, one button puts it on the internet.'),
+            h('p', { class: 'muted' }, 'Everything is yours. Your apps run on your own Cloudflare account, their code is kept on your own GitHub, and Claude works through your own Claude plan. Setting those up takes about ten minutes, and you only do it once.'),
+            agreement(),
+            h('button', { class: 'big', type: 'button', onclick: lookAround }, 'Look around first'),
+            h('p', { class: 'muted center' }, 'Look around opens a pretend flare0 to try. Nothing in it is real, and nothing you make there is kept.'),
+          ),
 
     install: () => {
       const job = status.claude.install;
@@ -302,10 +336,7 @@ export async function welcomeView(my) {
           onclick: async () => {
             try {
               await api('POST', '/welcome/finish');
-              session.info.welcome = false;
-              document.body.classList.remove('setup');
-              location.hash = '#inbox';
-              nav.route();
+              leave();
             } catch (err) {
               toast(err.message);
             }

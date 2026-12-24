@@ -90,7 +90,7 @@ if [ -d "$sparkle" ]; then
 fi
 
 # The server, exactly as the command-line version runs it.
-cp -R "$root/bin" "$root/src" "$root/public" "$root/package.json" "$root/LICENSE" "$resources/server/"
+cp -R "$root/bin" "$root/src" "$root/public" "$root/package.json" "$root/LICENSE" "$root/TERMS.md" "$resources/server/"
 
 cp "$node/bin/node" "$resources/node/bin/node"
 cp "$node/LICENSE" "$tools/licenses/node.txt"

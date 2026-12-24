@@ -4,6 +4,8 @@ import { HttpError, exec as realExec, launch as realLaunch } from './util.js';
 // so the welcome fetches it from its maker.
 const INSTALL = 'set -o pipefail; curl -fsSL https://claude.ai/install.sh | bash';
 const CLAUDE_CHECK_MS = 8_000;
+// The version of TERMS.md this copy asks the owner to agree to: its date.
+const TERMS_VERSION = '2026-12-24';
 const DOMAIN_CHECK_MS = 10_000;
 
 const SIGN_INS = {
@@ -29,9 +31,9 @@ export class Welcome {
     this.launch = launch;
   }
 
-  // Until the welcome has been finished once, no project can be made.
+  // Until the welcome has been finished once, and the terms of use agreed to, no project can be made.
   needed() {
-    return this.store.getSetting('welcome_done') !== '1';
+    return this.store.getSetting('welcome_done') !== '1' || this.store.getSetting('terms_accepted') == null;
   }
 
   // Whether Claude Code is on this Mac and signed in. Asking starts a program, so the answer is
@@ -72,6 +74,10 @@ export class Welcome {
     const domains = await this.#checkDomains(cloudflare.configured);
     return {
       needed: this.needed(),
+      // Whether the owner has agreed to the terms of use, which setting up starts with.
+      terms: this.store.getSetting('terms_accepted') != null,
+      // Set up before the terms came with flare0: only the agreement is still to do.
+      returning: this.store.getSetting('welcome_done') === '1',
       claude: {
         installed: claude.installed,
         // An API key stands in for signing in, but Claude Code itself is needed either way.
@@ -190,6 +196,11 @@ export class Welcome {
     job?.handle?.stop();
   }
 
+  // Kept with the version agreed to and when, so it can be shown if it is ever asked.
+  acceptTerms() {
+    if (this.store.getSetting('terms_accepted') == null) this.store.setSetting('terms_accepted', `${TERMS_VERSION} ${new Date().toISOString()}`);
+  }
+
   skipDomain() {
     this.store.setSetting('welcome_domain', 'skipped');
   }
@@ -197,6 +208,7 @@ export class Welcome {
   // Ends the welcome, once everything it asks for is there.
   async finish() {
     const status = await this.status();
+    if (!status.terms) throw new HttpError(400, 'Agree to the terms of use first');
     if (!status.claude.ready || !status.github.connected || !status.cloudflare.connected) throw new HttpError(400, 'Finish connecting Claude, GitHub and Cloudflare first');
     this.store.setSetting('welcome_done', '1');
     return { ...status, needed: false };

@@ -173,6 +173,6 @@ Everything outside flare0 is reached through three injected functions (`fetch`, 
 
 The Mac app ships with [Node.js](https://nodejs.org), [git](https://git-scm.com), the [GitHub CLI](https://cli.github.com), [cloudflared](https://github.com/cloudflare/cloudflared), [Wrangler](https://github.com/cloudflare/workers-sdk) and [Sparkle](https://sparkle-project.org), each unchanged and under its own license; see [macos/NOTICES.md](macos/NOTICES.md). Planning follows the approach of Matt Pocock's `grill-with-docs` skills. The engineering skills Claude works by are [Matt Pocock's](https://github.com/mattpocock/skills), used under the MIT license.
 
-## License
+## License and terms
 
-[MIT](LICENSE)
+The code is under the [MIT License](LICENSE). Using the app is subject to the [terms of use](TERMS.md), which the welcome asks you to agree to: what you make with flare0 is yours and your responsibility, it must not be used to harm or deceive people, and it comes with no warranty.

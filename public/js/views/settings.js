@@ -8,6 +8,7 @@ import { session } from '../session.js';
 import { EFFORTS, MODELS } from '../sheets.js';
 import { loadMachine, machineCard } from './machine.js';
 import { phoneCard } from './phone.js';
+import { termsSheet } from '../terms.js';
 import { signInAgain } from './welcome.js';
 
 export async function settingsView(my) {
@@ -239,5 +240,6 @@ export async function settingsView(my) {
     ),
     card('spark', 'Claude', claudeReady, ai.mode === 'subscription' ? 'Claude subscription' : 'Anthropic API key', claudeForm),
     newProjects,
+    h('p', { class: 'muted center' }, h('button', { class: 'linkish', type: 'button', onclick: termsSheet }, 'Terms of use')),
   );
 }
