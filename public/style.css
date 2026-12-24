@@ -523,3 +523,31 @@ button.file { width: 100%; min-height: 2.5rem; justify-content: flex-start; padd
   .dot, .unread, .mark-needs, .spin, .chart-day i, .progress span.on { forced-color-adjust: none; background: Highlight; }
   .pulse .doing { background: none; color: CanvasText; }
 }
+
+/* The Mac app's welcome: one centred column, nothing around it. */
+body.setup #side, body.setup #tabs, body.setup .grip { display: none !important; }
+body.setup { padding-left: 0 !important; }
+body.setup #view { max-width: 36rem !important; }
+.welcome { margin: auto 0; padding: 1.5rem 0; display: flex; flex-direction: column; gap: 1rem; }
+.welcome h1 { font-size: 1.9rem; letter-spacing: -0.03em; line-height: 1.15; }
+.welcome h1 .brand img { width: 2.4rem; height: 2.4rem; border-radius: 0.65rem; }
+.welcome .lead { font-size: 1.1rem; }
+.welcome .step { margin-top: -0.4rem; font-size: 0.85rem; }
+.welcome a.button { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.welcome .card { background: var(--surface); }
+.progress span.now { background: var(--accent); }
+.center { text-align: center; }
+.howto { margin: 0; padding-left: 1.4rem; display: flex; flex-direction: column; gap: 0.55rem; }
+.howto li { padding-left: 0.25rem; }
+.howto li::marker { color: var(--accent); font-weight: 700; }
+.howto a.button { display: flex; width: fit-content; margin-top: 0.5rem; }
+.compare { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 0.5rem; }
+.compare li { padding: 0.8rem 1rem; border: 1px solid var(--line); border-radius: 1.1rem; }
+.code-big { margin: 0; padding: 0.9rem; border-radius: 1.1rem; background: var(--field); font-family: var(--mono); font-size: 2rem; font-weight: 700; letter-spacing: 0.12em; text-align: center; user-select: all; }
+.ticked { display: flex; align-items: center; gap: 0.6rem; font-weight: 600; }
+.qr { align-self: center; width: min(15rem, 100%); padding: 0.6rem; border-radius: 1.1rem; background: #fff; line-height: 0; }
+.qr svg { width: 100%; height: auto; }
+
+/* A "look around" copy says what it is on every screen. */
+#looking { position: sticky; top: 0; z-index: 20; padding: 0.6rem 1rem; display: flex; align-items: center; justify-content: center; gap: 0.9rem; flex-wrap: wrap; background: color-mix(in srgb, var(--accent) 18%, var(--bg)); border-bottom: 1px solid var(--line); font-size: 0.9rem; }
+#looking a.button { text-decoration: none; white-space: nowrap; }

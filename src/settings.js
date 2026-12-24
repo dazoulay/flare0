@@ -1,5 +1,6 @@
 import { Cloudflare } from './cloudflare.js';
 import { GitHub } from './github.js';
+import { Secrets } from './secrets.js';
 import { HttpError, UpstreamError, exec as realExec } from './util.js';
 
 const AI_MODES = ['subscription', 'api_key'];
@@ -15,8 +16,10 @@ async function rejecting(promise) {
 }
 
 export class Settings {
-  constructor({ store, fetch = globalThis.fetch, exec = realExec }) {
+  constructor({ store, fetch = globalThis.fetch, exec = realExec, secrets = new Secrets({ store }) }) {
     this.store = store;
+    // Pasted tokens: in the database on the command line, in the Keychain in the Mac app.
+    this.secrets = secrets;
     this.fetch = fetch;
     this.exec = exec;
   }
@@ -56,12 +59,12 @@ export class Settings {
 
   #cloudflareSource() {
     if (this.store.getSetting('cf_source') === 'wrangler') return 'wrangler';
-    return this.store.getSetting('cf_token') ? 'token' : null;
+    return this.secrets.get('cf_token') ? 'token' : null;
   }
 
   #githubSource() {
     if (this.store.getSetting('github_source') === 'cli') return 'cli';
-    return this.store.getSetting('github_token') ? 'token' : null;
+    return this.secrets.get('github_token') ? 'token' : null;
   }
 
   // Never includes a secret: the browser only learns whether each one is set.
@@ -75,7 +78,7 @@ export class Settings {
         accountName: store.getSetting('cf_account_name'),
       },
       github: { configured: !!this.#githubSource(), source: this.#githubSource(), login: store.getSetting('github_login') },
-      ai: { mode: store.getSetting('ai_mode') ?? 'subscription', apiKeySet: !!store.getSetting('anthropic_api_key') },
+      ai: { mode: store.getSetting('ai_mode') ?? 'subscription', apiKeySet: !!this.secrets.get('anthropic_api_key') },
     };
   }
 
@@ -99,9 +102,15 @@ export class Settings {
     }
     else if (wrangler) await rejecting(cf.workerExists(''));
     this.store.setSetting('cf_source', wrangler ? 'wrangler' : 'token');
-    this.store.setSetting('cf_token', wrangler ? '' : token);
+    await this.secrets.set('cf_token', wrangler ? '' : token);
     this.store.setSetting('cf_account_id', accountId);
     this.store.setSetting('cf_account_name', accountName ?? '');
+  }
+
+  // The accounts a Wrangler sign-in can see, for choosing between them when there are several.
+  async wranglerAccounts() {
+    this.#wrangler = { token: null, at: 0 };
+    return rejecting(new Cloudflare({ token: await this.#wranglerToken(), fetch: this.fetch }).listAccounts());
   }
 
   async saveGithub({ token, source } = {}) {
@@ -110,7 +119,7 @@ export class Settings {
     if (!token) throw new HttpError(400, 'Enter a GitHub token');
     const user = await rejecting(new GitHub({ token, fetch: this.fetch }).getUser());
     this.store.setSetting('github_source', cli ? 'cli' : 'token');
-    this.store.setSetting('github_token', cli ? '' : token);
+    await this.secrets.set('github_token', cli ? '' : token);
     this.store.setSetting('github_login', user.login);
     this.store.setSetting('github_user_id', user.id);
   }
@@ -118,16 +127,17 @@ export class Settings {
   saveAi({ mode, apiKey } = {}) {
     if (!AI_MODES.includes(mode)) throw new HttpError(400, 'Choose "subscription" or "api_key"');
     const key = String(apiKey ?? '').trim();
-    if (key) this.store.setSetting('anthropic_api_key', key);
-    if (mode === 'api_key' && !this.store.getSetting('anthropic_api_key')) {
+    if (mode === 'api_key' && !key && !this.secrets.get('anthropic_api_key')) {
       throw new HttpError(400, 'Enter an Anthropic API key');
     }
     this.store.setSetting('ai_mode', mode);
+    // Refused at once when something is wrong; what is returned only waits for the key to be put away.
+    return key ? this.secrets.set('anthropic_api_key', key) : Promise.resolve();
   }
 
   ai() {
     const mode = this.store.getSetting('ai_mode') ?? 'subscription';
-    return { mode, apiKey: mode === 'api_key' ? this.store.getSetting('anthropic_api_key') : null };
+    return { mode, apiKey: mode === 'api_key' ? this.secrets.get('anthropic_api_key') : null };
   }
 
   // Whatever is connected right now. Nothing here is required to start a project:
@@ -136,9 +146,9 @@ export class Settings {
     const { store } = this;
     const cfSource = this.#cloudflareSource();
     // With a Wrangler sign-in, Wrangler deploys with its own login, so no token is handed to it.
-    const cfToken = cfSource === 'token' ? store.getSetting('cf_token') : undefined;
+    const cfToken = cfSource === 'token' ? this.secrets.get('cf_token') : undefined;
     const source = this.#githubSource();
-    const stored = store.getSetting('github_token');
+    const stored = this.secrets.get('github_token');
     const githubToken = source === 'cli' ? () => this.#cliToken() : async () => stored;
     const accountId = store.getSetting('cf_account_id');
     const login = store.getSetting('github_login');

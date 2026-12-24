@@ -86,7 +86,8 @@ function domainCard(project, actions) {
   // When the connection may list the account's domains, pick one and optionally name a subdomain.
   api('GET', `/projects/${project.id}/domain`)
     .then(({ zones, suggested, name }) => {
-      if (!zones.length) return;
+      // With no domain on the account yet, say how to get one, where it helps most.
+      if (!zones.length) return void form.before(h('p', { class: 'muted' }, 'No domain of your own yet? Cloudflare sells them at what they cost it, around ten dollars a year for a .com, and one you already own can be added too. ', h('a', { href: 'https://dash.cloudflare.com/?to=/:account/domains/register', target: '_blank', rel: 'noopener' }, 'Find a domain on Cloudflare')));
       const current = zones.filter((zone) => project.domain === zone || project.domain?.endsWith(`.${zone}`)).sort((x, y) => y.length - x.length)[0];
       // A project with no address yet is offered its own name on the suggested domain.
       const sub = current ? project.domain.slice(0, -current.length).replace(/\.$/, '') : project.domain ? '' : name;

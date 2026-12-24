@@ -208,6 +208,24 @@ export class Previews {
     } catch {}
   }
 
+  // Sharing switched on or off while previews are running, as phone access is in the Mac app:
+  // each running preview gets a public address of its own, or gives it up.
+  setShare(on) {
+    this.share = on;
+    for (const preview of this.#running.values()) {
+      if (on) {
+        if (preview.ready && !preview.tunnel) this.#share(preview);
+        continue;
+      }
+      const tunnel = preview.tunnel;
+      preview.tunnel = null;
+      tunnel?.stop();
+      preview.door?.close();
+      preview.door = null;
+      preview.url = null;
+    }
+  }
+
   // Forgets the last problem, once it has been dealt with or dismissed.
   clearProblem(id) {
     const preview = this.#running.get(id);

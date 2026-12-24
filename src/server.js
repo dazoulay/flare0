@@ -63,18 +63,24 @@ function sessionCookie(req) {
 
 // Signed-in devices, remembered across restarts so each one signs in once. Only a hash of each
 // cookie is stored, and changing the password signs every device out.
-function sessionStore(store, password) {
-  const KEY = 'web_sessions';
-  const owner = digest(password ?? '').toString('hex');
-  let saved = { owner, sessions: {} };
-  try {
-    const loaded = JSON.parse(store?.getSetting(KEY) ?? 'null');
-    if (loaded?.owner === owner) saved = loaded;
-  } catch {}
+// `password` is asked for each time, since phone access in the Mac app can change it while running.
+function sessionStore(store, password, KEY = 'web_sessions') {
+  let saved = null;
+  const current = () => {
+    const owner = digest(password() ?? '').toString('hex');
+    if (saved?.owner === owner) return saved;
+    saved = { owner, sessions: {} };
+    try {
+      const loaded = JSON.parse(store?.getSetting(KEY) ?? 'null');
+      if (loaded?.owner === owner) saved = loaded;
+    } catch {}
+    return saved;
+  };
   const hash = (token) => digest(token).toString('hex');
   return {
-    has: (token) => !!token && saved.sessions[hash(token)] > Date.now(),
+    has: (token) => !!token && current().sessions[hash(token)] > Date.now(),
     add(token) {
+      const saved = current();
       const nowMs = Date.now();
       for (const [key, expires] of Object.entries(saved.sessions)) if (expires <= nowMs) delete saved.sessions[key];
       saved.sessions[hash(token)] = nowMs + SESSION_DAYS * 86_400_000;
@@ -83,13 +89,19 @@ function sessionStore(store, password) {
   };
 }
 
-export function createApp({ service, settings, push = null, autostart = null, store = null, password = null, username = null, openNetwork = false, openTunnel = false, publicDir }) {
+// `welcome`, `phone` and `lookAround` exist only in the Mac app. `back` is set in a "look around"
+// copy: the address of the real flare0 it was started from.
+export function createApp({ service, settings, push = null, autostart = null, store = null, password = null, username = null, openNetwork = false, openTunnel = false, publicDir, welcome = null, phone = null, lookAround = null, back = null }) {
   const root = resolve(publicDir);
-  const sessions = sessionStore(store, password);
-  let failures = [];
-  const authed = (req) => !password || sessions.has(sessionCookie(req));
+  // A way in, and who it lets through. The first is the one flare0 was started with. The Mac app
+  // can open a second for phones (see `door` below), which always asks for a password and cannot
+  // reach what belongs to the Mac itself: the welcome and the phone access switch.
+  const main = { local: true, password: () => password, username, openNetwork, openTunnel, redeem: null, sessions: sessionStore(store, () => password), failures: [] };
+  const authed = (req, way) => !way.password() || way.sessions.has(sessionCookie(req));
 
-  function guard(req) {
+  function guard(req, way) {
+    const { openNetwork, openTunnel } = way;
+    const password = way.password();
     const host = req.headers.host ?? '';
     // Without a password, a web page elsewhere must not be able to reach this server through the
     // browser (DNS rebinding). Such a page can only arrive under a domain name, so only this
@@ -107,32 +119,73 @@ export function createApp({ service, settings, push = null, autostart = null, st
     }
   }
 
-  async function login(req, res) {
+  async function login(req, res, way) {
+    const { username } = way;
+    const password = way.password();
     const nowMs = Date.now();
-    failures = failures.filter((at) => nowMs - at < LOGIN_WINDOW_MS);
-    if (failures.length >= MAX_LOGIN_FAILURES) throw new HttpError(429, 'Too many attempts. Try again later.');
+    way.failures = way.failures.filter((at) => nowMs - at < LOGIN_WINDOW_MS);
+    if (way.failures.length >= MAX_LOGIN_FAILURES) throw new HttpError(429, 'Too many attempts. Try again later.');
     const body = await readJson(req);
+    // A phone that scanned the code on the Mac's screen brings a one-time pass instead of the password.
+    const joined = typeof body.join === 'string' && !!way.redeem?.(body.join);
     // Both are always compared, so a wrong name takes as long to refuse as a wrong password.
     const nameOk = !username || timingSafeEqual(digest(String(body.username ?? '').trim().toLowerCase()), digest(username.toLowerCase()));
     const passwordOk = !!password && timingSafeEqual(digest(body.password ?? ''), digest(password));
-    if (!nameOk || !passwordOk) {
-      failures.push(nowMs);
-      throw new HttpError(401, username ? 'Wrong username or password' : 'Wrong password');
+    if (!joined && (!nameOk || !passwordOk)) {
+      way.failures.push(nowMs);
+      throw new HttpError(401, typeof body.join === 'string' ? 'That code has been used or has run out. Scan a new one.' : username ? 'Wrong username or password' : 'Wrong password');
     }
     const token = randomBytes(32).toString('hex');
-    sessions.add(token);
+    way.sessions.add(token);
     const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
     res.setHeader('Set-Cookie', `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_DAYS * 86_400}${secure}`);
     return { ok: true };
   }
 
-  async function api(req, res, url) {
+  async function api(req, res, url, way) {
     const [, , a, b, c, extra] = url.pathname.split('/');
     const method = req.method;
+    // What belongs to the Mac itself is offered only through the Mac's own way in.
+    const mac = way.local;
     if (extra === undefined) {
-      if (a === 'session' && method === 'GET' && !b) return { authRequired: !!password, authenticated: authed(req), username: !!(password && username) };
-      if (a === 'login' && method === 'POST' && !b) return login(req, res);
-      if (!authed(req)) throw new HttpError(401, 'Sign in required');
+      if (a === 'session' && method === 'GET' && !b) {
+        return {
+          authRequired: !!way.password(),
+          authenticated: authed(req, way),
+          username: !!(way.password() && way.username),
+          // Only said where it applies: in the Mac app's own window, and in a "look around" copy.
+          ...(mac && (welcome || phone) ? { welcome: !!welcome?.needed(), phone: !!phone } : {}),
+          ...(back ? { lookAround: back } : {}),
+        };
+      }
+      if (a === 'login' && method === 'POST' && !b) return login(req, res, way);
+      if (!authed(req, way)) throw new HttpError(401, 'Sign in required');
+
+      // The Mac app's first-run setup: what is done, and starting each thing that is not.
+      if (a === 'welcome' && welcome && mac) {
+        if (!b && method === 'GET') return welcome.status();
+        if (b === 'install' && !c && method === 'POST') welcome.install();
+        else if (b === 'signin' && c && method === 'POST') welcome.signIn(c);
+        else if (b === 'signin' && c && method === 'DELETE') welcome.cancel(c);
+        else if (b === 'account' && !c && method === 'PUT') await welcome.chooseAccount((await readJson(req)).id);
+        else if (b === 'key' && !c && method === 'PUT') await welcome.useKey((await readJson(req)).apiKey);
+        else if (b === 'skip-domain' && !c && method === 'POST') welcome.skipDomain();
+        else if (b === 'finish' && !c && method === 'POST') return welcome.finish();
+        else if (b === 'look-around' && !c && lookAround && method === 'POST') return lookAround.start();
+        else if (b === 'look-around' && !c && lookAround && method === 'DELETE') lookAround.stop();
+        else throw new HttpError(404, 'Not found');
+        return welcome.status();
+      }
+
+      // Phone access in the Mac app: the switch, the code to scan, the password and the address.
+      if (a === 'phone' && phone && mac) {
+        if (!b && method === 'GET') return phone.status();
+        if (!b && method === 'PUT') return (await readJson(req)).on === true ? phone.turnOn() : phone.turnOff();
+        if (b === 'join' && !c && method === 'POST') return phone.joinLink();
+        if (b === 'password' && !c && method === 'PUT') return phone.setPassword((await readJson(req)).password);
+        if (b === 'address' && !c && method === 'PUT') return phone.setLasting((await readJson(req)).hostname);
+        if (b === 'address' && !c && method === 'DELETE') return phone.removeLasting();
+      }
 
       // Notifications for this device: what it needs to subscribe, then on, off, and a trial one.
       if (a === 'push' && push) {
@@ -155,7 +208,7 @@ export function createApp({ service, settings, push = null, autostart = null, st
           const body = await readJson(req);
           if (b === 'cloudflare') await settings.saveCloudflare(body);
           else if (b === 'github') await settings.saveGithub(body);
-          else settings.saveAi(body);
+          else await settings.saveAi(body);
           if (b !== 'ai') service.syncPending();
           return settings.summary();
         }
@@ -164,6 +217,7 @@ export function createApp({ service, settings, push = null, autostart = null, st
       if (a === 'projects') {
         if (!b && method === 'GET') return service.list(url.searchParams.get('sort') === 'name' ? 'name' : 'recent');
         if (!b && method === 'POST') {
+          if (welcome?.needed()) throw new HttpError(409, 'Finish setting up flare0 first');
           const project = await service.createNamed(await readJson(req));
           res.statusCode = 201;
           return project;
@@ -300,12 +354,12 @@ export function createApp({ service, settings, push = null, autostart = null, st
     res.end(req.method === 'HEAD' ? undefined : content);
   }
 
-  const handler = async (req, res) => {
+  const handlerFor = (way) => async (req, res) => {
     try {
-      guard(req);
+      guard(req, way);
       const url = new URL(req.url, 'http://local');
       if (url.pathname.startsWith('/api/')) {
-        const body = await api(req, res, url);
+        const body = await api(req, res, url, way);
         if (body !== RAW) send(res, res.statusCode, body);
       } else {
         await serveStatic(req, res, url);
@@ -316,5 +370,24 @@ export function createApp({ service, settings, push = null, autostart = null, st
       send(res, status, { error: status === 500 ? 'Internal error' : err.message });
     }
   };
-  return http.createServer(handler);
+  const server = http.createServer(handlerFor(main));
+  // Opens a second way in on this machine only, for a tunnel to lead to. It serves the same
+  // flare0 but always asks for `password()`, or a one-time pass that `redeem` accepts.
+  server.door = ({ password, redeem = null }) => {
+    const way = { local: false, password, username: null, openNetwork: false, openTunnel: false, redeem, sessions: sessionStore(store, password, 'phone_sessions'), failures: [] };
+    const door = http.createServer(handlerFor(way));
+    return new Promise((resolve, reject) => {
+      door.once('error', reject);
+      door.listen(0, '127.0.0.1', () =>
+        resolve({
+          port: door.address().port,
+          close: () => {
+            door.close();
+            door.closeAllConnections();
+          },
+        }),
+      );
+    });
+  };
+  return server;
 }

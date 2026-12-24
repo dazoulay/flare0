@@ -3,6 +3,9 @@ import { backHeader, h, icon, setTitle, submitting, toast, view } from '../dom.j
 import { pref } from '../format.js';
 import { nav } from '../nav.js';
 import { isOn, obstacle, turnOff, turnOn } from '../push.js';
+import { session } from '../session.js';
+import { phoneCard } from './phone.js';
+import { signInControl } from './welcome.js';
 
 export async function settingsView(my) {
   // The heading shows at once; the connections follow when they have loaded.
@@ -10,6 +13,8 @@ export async function settingsView(my) {
   setTitle('Settings');
   view.replaceChildren(backHeader('Settings'));
   const settings = await api('GET', '/settings');
+  // True in the Mac app's own window, where signing in is done for you and phone access lives.
+  const app = !!(await session.load()).phone;
   if (!nav.isCurrent(my)) return;
   const { cloudflare, github, ai } = settings;
 
@@ -80,12 +85,28 @@ export async function settingsView(my) {
     });
     return [button, error];
   };
-  const cloudflareSetup = [
+  // In the Mac app, connecting again is the same sign-in the welcome uses: a button, a page in the
+  // browser, and the card noticing by itself when it is done.
+  const again = (step, title, label, during) => {
+    const box = h('div', { class: 'stack' });
+    let job = null;
+    const show = (status) => {
+      const next = status[step].job;
+      // Signed in just now: the job has gone and the connection is there.
+      if (job && !next && (status[step].connected ?? status[step].ready)) return saved(title);
+      if (JSON.stringify(next) !== JSON.stringify(job) || !box.firstChild) box.replaceChildren(...signInControl(step, (job = next), { label, during, act }).flat().filter(Boolean));
+      if (job?.state === 'running' && nav.isCurrent(my)) setTimeout(() => nav.isCurrent(my) && api('GET', '/welcome').then(show).catch(() => {}), 1500);
+    };
+    const act = (method, path, body) => api(method, path, body).then(show, (err) => toast(err.message));
+    api('GET', '/welcome').then(show).catch(() => {});
+    return box;
+  };
+  const cloudflareSetup = app ? [again('cloudflare', 'Cloudflare', cloudflare.configured ? 'Sign in to Cloudflare again' : 'Connect Cloudflare', 'Waiting for you to press Allow on the Cloudflare page…')] : [
     h('p', { class: 'muted' }, 'Uses the account Wrangler is signed in with on this machine (npx wrangler login). Nothing is stored.'),
     signIn('Cloudflare', 'Use Wrangler sign-in', !cloudflare.configured, '/settings/cloudflare', 'wrangler'),
     more('Paste a token instead', cloudflareForm),
   ];
-  const githubSetup = [
+  const githubSetup = app ? [again('github', 'GitHub', github.configured ? 'Sign in to GitHub again' : 'Connect GitHub')] : [
     h('p', { class: 'muted' }, 'Uses the account the gh command is signed in with on this machine. Nothing is stored.'),
     signIn('GitHub', 'Use GitHub CLI sign-in', !github.configured, '/settings/github', 'cli'),
     more(
@@ -182,16 +203,17 @@ export async function settingsView(my) {
       'cloud',
       'Cloudflare',
       cloudflare.configured,
-      cloudflare.configured ? `${cloudflare.accountName || cloudflare.accountId} · ${cloudflare.source === 'wrangler' ? 'Wrangler sign-in' : 'API token'}` : 'Where your apps run',
+      cloudflare.configured ? `${cloudflare.accountName || cloudflare.accountId}${app ? '' : ` · ${cloudflare.source === 'wrangler' ? 'Wrangler sign-in' : 'API token'}`}` : 'Where your apps run',
       cloudflare.configured ? more('Change sign-in', cloudflareSetup) : cloudflareSetup,
     ),
     card(
       'branch',
       'GitHub',
       github.configured,
-      github.configured ? `${github.login} · ${github.source === 'cli' ? 'GitHub CLI sign-in' : 'access token'}` : 'A private repo for every project',
+      github.configured ? `${github.login}${app ? '' : ` · ${github.source === 'cli' ? 'GitHub CLI sign-in' : 'access token'}`}` : 'A private copy of the code of every app',
       github.configured ? more('Change sign-in', githubSetup) : githubSetup,
     ),
+    app ? phoneCard(my) : null,
     notices,
     startup,
     h(

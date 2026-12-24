@@ -12,7 +12,9 @@ const cfError = (message, status) => json({ success: false, errors: [{ message }
 
 // In-memory stand-ins for Cloudflare, GitHub, Wrangler and Claude Code. Git stays real:
 // each fake GitHub repo is a bare repository on disk, so pushes are exercised for real.
-export function createFakes(root, { delayMs = 0 } = {}) {
+// With `fresh`, it is a Mac nothing has been set up on: no Claude Code, and nobody signed in to
+// anything, until the welcome's own steps change that.
+export function createFakes(root, { delayMs = 0, fresh = false } = {}) {
   const state = {
     workers: new Set(),
     d1: new Map(),
@@ -22,7 +24,12 @@ export function createFakes(root, { delayMs = 0 } = {}) {
     execs: [],
     launches: [],
     tmux: new Map(),
-    fail: {},
+    fail: fresh ? { gh: true, wrangler: true } : {},
+    claudeMissing: fresh,
+    claudeSignedIn: !fresh,
+    // How long a pretend sign-in in the browser takes.
+    signInMs: delayMs * 3,
+    zones: fresh ? [] : undefined,
     hold: null,
     claudeEdits: true,
     sessions: 0,
@@ -131,6 +138,21 @@ export function createFakes(root, { delayMs = 0 } = {}) {
     await pause();
     if (state.hold) await state.hold;
 
+    // What the Mac app's welcome asks: is Claude Code here and signed in, and fetching it.
+    if (cmd === 'claude' && state.claudeMissing) throw Object.assign(new Error('spawn claude ENOENT'), { code: 'ENOENT' });
+    if (cmd === 'claude' && args[0] === 'auth') return { code: state.claudeSignedIn ? 0 : 1, stdout: JSON.stringify({ loggedIn: state.claudeSignedIn }), stderr: '' };
+    if (cmd === 'bash') {
+      if (state.fail.install) return { code: 1, stdout: '', stderr: state.fail.install };
+      state.claudeMissing = false;
+      return { code: 0, stdout: 'Claude Code successfully installed!\n', stderr: '' };
+    }
+    // cloudflared making, pointing and removing the tunnel behind a lasting phone address.
+    if (cmd === 'cloudflared') {
+      if (state.fail.cloudflared) return { code: 1, stdout: '', stderr: `ERR ${state.fail.cloudflared}` };
+      const out = args[1] === 'route' ? `Added CNAME ${state.routedAs ?? args.at(-1)} which will route to this tunnel` : args[1] === 'create' ? `Created tunnel ${args.at(-1)} with id demo` : 'Deleted';
+      return { code: 0, stdout: '', stderr: `INF ${out}\n` };
+    }
+
     if (cmd === 'gh') {
       if (state.fail.gh) return { code: 1, stdout: '', stderr: 'not logged in' };
       return { code: 0, stdout: 'gh-cli-secret\n', stderr: '' };
@@ -194,8 +216,30 @@ export function createFakes(root, { delayMs = 0 } = {}) {
     const exited = new Promise((resolve) => (finish = resolve));
     const entry = { cmd, args, cwd: options.cwd, stopped: false };
     state.launches.push(entry);
-    queueMicrotask(() => options.onOutput?.('Ready on http://localhost'));
-    return { exited, stop: () => ((entry.stopped = true), finish()) };
+    const stop = () => ((entry.stopped = true), finish());
+    // A sign-in: says where to go in the browser, then, a moment later, has been agreed to there.
+    const signIn = (says, agreed) => {
+      queueMicrotask(() => options.onOutput?.(says));
+      setTimeout(() => {
+        if (entry.stopped) return;
+        if (!state.fail.signIn) agreed();
+        finish(state.fail.signIn ? 1 : 0);
+      }, state.signInMs);
+      return { exited, stop };
+    };
+    if (cmd === 'claude' && args[0] === 'auth') return signIn("Opening browser to sign in…\nIf the browser didn't open, visit:\nhttps://claude.ai/oauth/authorize?demo\n", () => (state.claudeSignedIn = true));
+    if (cmd === 'gh') return signIn('! First copy your one-time code: FLAR-E000\nOpen this URL to continue in your web browser: https://github.com/login/device\n', () => delete state.fail.gh);
+    if (cmd === 'npx' && args.includes('login')) return signIn('Attempting to login via OAuth...\nVisit this link to authenticate: https://dash.cloudflare.com/oauth2/auth?demo\n', () => delete state.fail.wrangler);
+    if (cmd === 'cloudflared' && args[1] === 'login') {
+      return signIn('Please open the following URL and log in with your Cloudflare account:\n\nhttps://dash.cloudflare.com/argotunnel?demo\n', () => {
+        mkdirSync(join(root, '.cloudflared'), { recursive: true });
+        writeFileSync(join(root, '.cloudflared', 'cert.pem'), 'demo');
+      });
+    }
+    // Phone access: a tunnel that announces its address and stays up, and the Mac kept awake.
+    if (cmd === 'cloudflared') queueMicrotask(() => options.onOutput?.(args.includes('run') ? 'INF Registered tunnel connection connIndex=0' : state.fail.tunnel ? 'failed to request quick Tunnel' : 'https://demo-phone.trycloudflare.com'));
+    else if (cmd !== 'caffeinate') queueMicrotask(() => options.onOutput?.('Ready on http://localhost'));
+    return { exited, stop };
   }
 
   return { fetch, exec, launch, state };

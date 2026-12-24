@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { Autostart } from '../src/autostart.js';
 import { createFakes } from '../src/demo.js';
 import { doctor } from '../src/doctor.js';
+import { LookAround } from '../src/lookaround.js';
 import { createRuntime } from '../src/runtime.js';
 import { createApp } from '../src/server.js';
 import { addressIsPublic } from '../src/util.js';
@@ -29,6 +30,10 @@ Settings are environment variables; see the README.`);
 }
 
 const demo = command === '--demo';
+// Started by the Mac app, which adds the welcome and phone access, opens at login by its own
+// means, and keeps secrets in the Keychain.
+// With --demo as well, it is the Mac app's welcome and phone access with everything simulated.
+const shell = process.env.FLARE0_SHELL === '1';
 const host = process.env.HOST ?? '127.0.0.1';
 const port = Number(process.env.PORT ?? 8788);
 const password = process.env.FLARE0_PASSWORD || null;
@@ -59,7 +64,8 @@ const openTunnel = tunnel && openNetwork;
 const previewHost = loopback ? '127.0.0.1' : '0.0.0.0';
 // A live session is an interactive Claude Code that can run commands on this machine, so reaching it
 // from other devices is something you switch on deliberately.
-const liveSessions = (loopback && !tunnel) || process.env.FLARE0_TERMINAL === '1';
+// The Mac app has no Terminal mode at all: nothing in it runs commands.
+const liveSessions = !shell && ((loopback && !tunnel) || process.env.FLARE0_TERMINAL === '1');
 // GitHub repositories are named with this in front of the project name, so they group together.
 const repoPrefix = process.env.FLARE0_REPO_PREFIX ?? 'flare0-';
 // The domains offered for app addresses, the first one suggested: "apps.example,example.com".
@@ -71,28 +77,37 @@ if (!/^[A-Za-z0-9._-]*$/.test(repoPrefix)) {
 let runtime;
 let dataDir;
 if (demo) {
+  // The pretend Wrangler answers to "npx", so the copy inside the Mac app is left out of it.
+  delete process.env.FLARE0_WRANGLER;
   dataDir = mkdtempSync(join(tmpdir(), 'flare0-demo-'));
-  const fakes = createFakes(dataDir, { delayMs: 1500 });
-  runtime = createRuntime({ dataDir, fetch: fakes.fetch, exec: fakes.exec, launch: fakes.launch, repoPrefix });
-  await runtime.settings.saveCloudflare({ token: 'demo-token' });
-  await runtime.settings.saveGithub({ token: 'demo-token' });
+  const fakes = createFakes(dataDir, { delayMs: 1500, fresh: shell });
+  runtime = createRuntime({ dataDir, fetch: fakes.fetch, exec: fakes.exec, launch: fakes.launch, repoPrefix, app: shell, home: dataDir, phoneConfirm: async () => true });
+  // The pretend Mac app starts with nothing connected, so its welcome has something to do.
+  if (!shell) {
+    await runtime.settings.saveCloudflare({ token: 'demo-token' });
+    await runtime.settings.saveGithub({ token: 'demo-token' });
+  }
   console.log(`Demo mode: Cloudflare, GitHub and Claude are simulated. Data in ${dataDir}`);
 } else {
   // An install from before the rename keeps its data where it is: moving project folders would
   // cut their Claude conversations loose, since Claude Code files those by folder.
   const before = join(homedir(), '.appflare');
   dataDir = process.env.FLARE0_DATA_DIR ?? (existsSync(before) && !existsSync(join(homedir(), '.flare0')) ? before : join(homedir(), '.flare0'));
-  runtime = createRuntime({ dataDir, previewHost, sharePreviews: tunnel, liveSessions, repoPrefix, appDomains });
+  runtime = createRuntime({ dataDir, previewHost, sharePreviews: tunnel, liveSessions, repoPrefix, appDomains, app: shell, keychain: (shell && process.env.FLARE0_KEYCHAIN) || null });
+  await runtime.secrets.load();
 }
 
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const shown = loopback ? 'localhost' : (Object.values(networkInterfaces()).flat().find((address) => address.family === 'IPv4' && !address.internal)?.address ?? host);
-// Started by the Mac app, which opens at login by its own means and stops flare0 when it quits.
-const shell = process.env.FLARE0_SHELL === '1';
 // A demo is thrown away when it stops, so there is nothing to start again.
 const autostart = demo || shell ? null : new Autostart({ dataDir, script: fileURLToPath(import.meta.url) });
-createApp({ ...runtime, autostart, password, username, openNetwork, openTunnel, publicDir }).listen(port, host, () => {
+// "Look around" on the Mac app's first welcome screen: a demo beside this flare0, which leads back here.
+const lookAround = shell && !demo ? new LookAround({ script: fileURLToPath(import.meta.url), back: () => `http://127.0.0.1:${port}/` }) : null;
+const server = createApp({ ...runtime, autostart, password, username, openNetwork, openTunnel, publicDir, lookAround, back: (demo && process.env.FLARE0_BACK) || null });
+if (runtime.phone) runtime.phone.door = server.door;
+server.listen(port, host, () => {
   console.log(`flare0 is running at http://${shown}:${port}`);
+  runtime.phone?.resume();
   if (openNetwork && !loopback) console.log('No password is set: anyone on this network can use flare0.');
   // Projects still waiting for a GitHub repo or a first deploy catch up now, not at the next settings change.
   if (!demo) setTimeout(() => runtime.service.syncPending(), 3000);
@@ -123,10 +138,14 @@ if (tunnel) {
 
 function stop() {
   tunnelProcess?.kill();
+  lookAround?.stop();
+  runtime.welcome?.stopAll();
+  runtime.phone?.shutdown();
   runtime.previews.stopAll();
   process.exit(0);
 }
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, stop);
-// The Mac app holds the other end of standard input: when that closes the app has gone, however
-// it went, and nothing should be left running behind it.
-if (shell) process.stdin.on('end', stop).on('error', stop).resume();
+// Whatever started this flare0 as its own (the Mac app, or a flare0 showing a "look around")
+// holds the other end of standard input: when that closes it has gone, however it went, and
+// nothing should be left running behind it.
+if ((shell && !demo) || process.env.FLARE0_FOLLOW === '1') process.stdin.on('end', stop).on('error', stop).resume();

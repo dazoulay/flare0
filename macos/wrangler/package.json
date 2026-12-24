@@ -1,0 +1,8 @@
+{
+  "name": "flare0-bundled-wrangler",
+  "private": true,
+  "description": "The Wrangler that ships inside the Mac app. Change the version here, then run: npm install --package-lock-only --ignore-scripts",
+  "dependencies": {
+    "wrangler": "4.177.0"
+  }
+}

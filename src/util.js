@@ -34,6 +34,15 @@ export function tail(text, max = 2000) {
   return clean.length > max ? `…${clean.slice(-max)}` : clean;
 }
 
+// In the Mac app Wrangler ships inside it, and FLARE0_WRANGLER names its program. Every caller
+// still asks for "npx wrangler", as the command-line version runs it; here that becomes the copy
+// inside the app, run with the Node this server runs on.
+export function command(cmd, args, env = process.env) {
+  const at = args[0] === '--yes' ? 1 : 0;
+  if (cmd === 'npx' && env.FLARE0_WRANGLER && /^wrangler(@|$)/.test(args[at] ?? '')) return [process.execPath, [env.FLARE0_WRANGLER, ...args.slice(at + 1)]];
+  return [cmd, args];
+}
+
 // `signal` ends the command early; the result then carries `aborted: true`. With `feed`, the
 // command's input is left open after `input` and handed over as { write, end }, so more can be
 // said to it while it runs; whoever takes it must end it.
@@ -44,7 +53,7 @@ export function exec(cmd, args, { cwd, env = {}, input, timeoutMs, onStdout, sig
       if (value === undefined) delete merged[key];
       else merged[key] = value;
     }
-    const child = spawn(cmd, args, { cwd, env: merged, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(...command(cmd, args), { cwd, env: merged, stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     let timedOut = false;
@@ -87,7 +96,7 @@ export function launch(cmd, args, { cwd, env = {}, onOutput = () => {} } = {}) {
     if (value === undefined) delete merged[key];
     else merged[key] = value;
   }
-  const child = spawn(cmd, args, { cwd, env: merged, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  const child = spawn(...command(cmd, args), { cwd, env: merged, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   child.stdout.on('data', (chunk) => onOutput(stripAnsi(chunk)));
   child.stderr.on('data', (chunk) => onOutput(stripAnsi(chunk)));
   const exited = new Promise((resolve) => {

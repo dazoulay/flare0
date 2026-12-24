@@ -1,20 +1,34 @@
-import { onUnauthorized } from './api.js';
-import { focusHeading, h, holdFocus, sheet, view } from './dom.js';
+import { api, onUnauthorized } from './api.js';
+import { focusHeading, h, holdFocus, sheet, toast, view } from './dom.js';
 import { drawTabs } from './home.js';
 import { nav } from './nav.js';
 import './panels.js';
 import { startWorker } from './push.js';
+import { session } from './session.js';
 import { refreshSidebar } from './sidebar.js';
 import { inboxView } from './views/inbox.js';
 import { loginView } from './views/login.js';
 import { projectView } from './views/project.js';
 import { projectsView } from './views/projects.js';
 import { settingsView } from './views/settings.js';
+import { welcomeView } from './views/welcome.js';
 
 // The address after # picks the screen: #inbox (home), #projects, #project-<id> or #settings.
 let shown = null; // the address last drawn; null until the first screen
 async function route() {
   const my = nav.begin();
+  // A phone that scanned the code on the Mac's screen arrives with a one-time pass in its address.
+  if (location.hash.startsWith('#join=')) {
+    const join = location.hash.slice('#join='.length);
+    history.replaceState(null, '', location.pathname);
+    await api('POST', '/login', { join }).catch((err) => toast(err.message));
+    session.info = null;
+  }
+  const info = await session.load();
+  if (!nav.isCurrent(my)) return;
+  lookAroundBar(info.lookAround);
+  // In the Mac app nothing else is offered until the welcome has been finished once.
+  if (info.welcome) return welcomeView(my).catch((err) => view.replaceChildren(h('h1', {}, 'flare0'), h('p', { class: 'error', role: 'alert' }, err.message), h('button', { onclick: route }, 'Try again')));
   const hash = location.hash.slice(1);
   // A screen drawn again in place keeps the keyboard where it was; a new screen is read from its heading.
   const moved = shown !== null && hash !== shown;
@@ -42,6 +56,13 @@ async function route() {
     if (moved && active && active !== view && view.contains(active)) return;
     focusHeading();
   }
+}
+
+// A "look around" copy says so on every screen, with the way back to the real flare0.
+function lookAroundBar(back) {
+  if (!back || document.getElementById('looking')) return;
+  document.body.classList.add('looking');
+  document.body.prepend(h('div', { id: 'looking', role: 'note' }, h('span', {}, h('b', {}, 'You are looking around.'), ' Claude, GitHub and Cloudflare are pretend here, and nothing you make is kept.'), h('a', { class: 'button primary small', href: `${back}#setup` }, 'Set up flare0')));
 }
 
 // The first thing the Tab key reaches: a way past the project list to the screen itself.
