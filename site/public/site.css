@@ -1,0 +1,83 @@
+/* flare0.app. One page, in the app's own colours. */
+
+:root {
+  color-scheme: dark;
+  --bg: #111215;
+  --surface: #1d1f25;
+  --line: #2d3039;
+  --text: #f4f5f7;
+  --muted: #a0a4ae;
+  --accent: #fb923c;
+  --accent-text: #241002;
+  --warn: #f2d04e;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background:
+    radial-gradient(60rem 30rem at 85% -10%, rgb(251 146 60 / 0.16), transparent 70%),
+    var(--bg);
+  background-repeat: no-repeat;
+  color: var(--text);
+  font: 1.0625rem/1.6 -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 0.4rem; }
+
+.top, main, footer { width: min(100% - 2.5rem, 68rem); margin-inline: auto; }
+
+.top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.25rem 0; font-size: 0.95rem; }
+.brand { display: inline-flex; align-items: center; gap: 0.55rem; color: var(--text); font-weight: 700; font-size: 1.15rem; letter-spacing: -0.02em; }
+.brand:hover { text-decoration: none; }
+.brand img { border-radius: 0.45rem; }
+
+h1 { margin: 0 0 1.1rem; font-size: clamp(2.4rem, 7vw, 4rem); line-height: 1.04; letter-spacing: -0.045em; text-wrap: balance; }
+h1 span { color: var(--accent); }
+h2 { margin: 0 0 0.5rem; font-size: 1.5rem; line-height: 1.2; letter-spacing: -0.025em; }
+p { margin: 0 0 1rem; color: var(--muted); }
+.lead { font-size: 1.2rem; color: var(--text); max-width: 34rem; }
+
+.hero { display: grid; gap: 2.5rem; align-items: center; padding: 2.5rem 0 3.5rem; }
+.get { display: flex; flex-wrap: wrap; align-items: center; gap: 0.9rem 1.2rem; margin: 1.6rem 0 0; }
+.download { display: inline-flex; align-items: center; min-height: 3.4rem; padding: 0 1.8rem; border-radius: 1.1rem; background: var(--accent); color: var(--accent-text); font-weight: 700; font-size: 1.1rem; }
+.download:hover { text-decoration: none; filter: brightness(1.07); }
+.fine { font-size: 0.9rem; color: var(--muted); }
+.plain { font-weight: 600; }
+
+/* Shown only when the download finds no release yet. */
+.soon { display: none; margin: 1.4rem 0 0; padding: 0.8rem 1rem; border: 1px solid rgb(242 208 78 / 0.4); border-radius: 0.9rem; background: rgb(242 208 78 / 0.08); color: var(--warn); max-width: 34rem; }
+.soon:target { display: block; }
+
+.shot { margin: 0; border: 1px solid var(--line); border-radius: 1.1rem; overflow: hidden; background: var(--bg); box-shadow: 0 1.5rem 4rem rgb(0 0 0 / 0.5); }
+.shot img { display: block; width: 100%; height: auto; }
+.shot.tall { width: min(100%, 21rem); margin-inline: auto; border-radius: 1.6rem; }
+
+.steps { display: grid; gap: 1rem; padding: 0 0 3.5rem; }
+.steps article { padding: 1.4rem 1.5rem 0.6rem; border: 1px solid var(--line); border-radius: 1.1rem; background: var(--surface); }
+.steps b { display: grid; place-items: center; width: 2rem; height: 2rem; margin-bottom: 0.9rem; border-radius: 50%; background: rgb(251 146 60 / 0.16); color: var(--accent); font-size: 0.95rem; }
+.steps h2 { font-size: 1.2rem; }
+
+.split { display: grid; gap: 2.5rem; align-items: center; padding: 1rem 0 3.5rem; }
+.split h2:not(:first-child) { margin-top: 2rem; }
+.needs { list-style: none; margin: 1.2rem 0 0; padding: 0; border-top: 1px solid var(--line); }
+.needs li { display: grid; grid-template-columns: 6.5rem 1fr; gap: 1rem; padding: 0.7rem 0; border-bottom: 1px solid var(--line); color: var(--muted); }
+.needs b { color: var(--text); }
+
+.last { padding: 2.5rem 1.5rem; margin-bottom: 3rem; border: 1px solid var(--line); border-radius: 1.4rem; background: var(--surface); text-align: center; }
+.last p { max-width: 32rem; margin-inline: auto; }
+.last .get { justify-content: center; }
+
+footer { padding: 0 0 3rem; font-size: 0.85rem; }
+footer p { max-width: 44rem; }
+
+@media (min-width: 52rem) {
+  .hero { grid-template-columns: 1fr 1.15fr; padding: 4rem 0 5rem; }
+  .steps { grid-template-columns: repeat(3, 1fr); }
+  .split { grid-template-columns: 1.2fr 1fr; gap: 4rem; }
+  .split.flip > div { order: 2; }
+}

@@ -60,8 +60,10 @@ export class ProjectService {
   #live = new Map(); // run id -> steps taken so far, while Claude is still working
   #sessions = new Map(); // projects with a live session open -> when it opened; its turns and changes are saved when it ends
 
-  constructor({ store, settings, dataDir, exec, previews = null, terminals = null, repoPrefix = '', appDomains = [], transcriptsRoot = defaultTranscriptsRoot(), notify = null, log = console.error }) {
+  constructor({ store, settings, dataDir, exec, previews = null, terminals = null, terminalOffered = true, repoPrefix = '', appDomains = [], transcriptsRoot = defaultTranscriptsRoot(), notify = null, log = console.error }) {
     this.notify = notify;
+    // The Mac app is for people who do not use a terminal: there, the live session is not shown at all.
+    this.terminalOffered = terminalOffered;
     this.store = store;
     this.settings = settings;
     this.exec = exec;
@@ -213,7 +215,7 @@ export class ProjectService {
     return {
       ...this.#view(project),
       dir: this.dir(project),
-      liveSession: { available: !!this.terminals, open: this.#sessions.has(id), attach: Terminals.attachCommand(project) },
+      liveSession: { available: !!this.terminals, ...(this.terminalOffered ? {} : { offered: false }), open: this.#sessions.has(id), attach: Terminals.attachCommand(project) },
       // v1 is the first saved change. Which one the code is on, and which one is on the internet.
       versions: { current: this.#number(project, project.head_commit), live: project.url ? this.#number(project, project.deployed_commit) : null },
       runs: this.store.listRuns(id).map((run) => (this.#live.has(run.id) ? { ...run, activity: this.#live.get(run.id) } : run)),

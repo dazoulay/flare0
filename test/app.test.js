@@ -142,8 +142,12 @@ test('the welcome fetches Claude Code, signs in to all three, and only then lets
   const finished = await call('POST', '/api/welcome/finish');
   assert.equal(finished.data.needed, false);
   assert.equal((await call('GET', '/api/session')).data.welcome, false);
-  assert.equal((await call('POST', '/api/projects', { name: 'First App' })).status, 201);
+  const first = await call('POST', '/api/projects', { name: 'First App' });
+  assert.equal(first.status, 201);
   await env.service.idle();
+  // The Mac app has no terminal to offer, so building is by chat alone.
+  const { liveSession } = (await call('GET', `/api/projects/${first.data.id}`)).data;
+  assert.deepEqual([liveSession.available, liveSession.offered], [false, false]);
 });
 
 test('a sign-in that is abandoned or refused says so plainly and can be tried again', async (t) => {

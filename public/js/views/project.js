@@ -686,7 +686,7 @@ export async function projectView(id, my) {
             // Three places, each with its own short row of views underneath: making the app, its code, and where it runs.
             h('div', { class: 'segmented wide tabs', role: 'group', 'aria-label': 'View' }, buildButton, groupButton(CODE_VIEWS, 'Code'), groupButton(HOST_VIEWS, 'Hosting')),
             ...[[CODE_VIEWS, 'Code views'], [HOST_VIEWS, 'Hosting views']].filter(([views]) => views.some(([value]) => value === tab)).map(([views, label]) => h('div', { class: 'segmented wide mode', role: 'group', 'aria-label': label }, views.map(([value, name]) => tabButton(value, name)))),
-            ...(building ? [h('div', { class: 'segmented wide mode', role: 'group', 'aria-label': 'How to build' }, tabButton('chat', 'Chat'), tabButton('live', 'Terminal'), h('button', { class: 'chats', type: 'button', disabled: project.busy || project.liveSession.open, 'aria-label': 'Chats: start a new one or return to an earlier one', title: 'Chats', onclick: () => chatsSheet(id, () => refresh().then(() => showTab('chat')).catch(() => {})) }, glyph('history')))] : []),
+            ...(building ? [h('div', { class: 'segmented wide mode', role: 'group', 'aria-label': 'How to build' }, tabButton('chat', 'Chat'), project.liveSession.offered === false ? null : tabButton('live', 'Terminal'), h('button', { class: 'chats', type: 'button', disabled: project.busy || project.liveSession.open, 'aria-label': 'Chats: start a new one or return to an earlier one', title: 'Chats', onclick: () => chatsSheet(id, () => refresh().then(() => showTab('chat')).catch(() => {})) }, glyph('history')))] : []),
           ],
     );
   }

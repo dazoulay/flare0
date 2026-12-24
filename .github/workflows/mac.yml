@@ -1,0 +1,24 @@
+# Builds the Mac app and checks that it opens, on changes to the app itself. Mac runners cost
+# far more than the others, so this does not run on every change: only when macos/ is touched,
+# or when started by hand from the Actions tab.
+name: Mac app
+on:
+  pull_request:
+    paths: ['macos/**', '.github/workflows/mac.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: macos/.cache
+          key: mac-tools-${{ hashFiles('macos/build.sh', 'macos/wrangler/package-lock.json') }}
+      - name: Build the app
+        run: macos/build.sh
+      - name: Open it and check it came up
+        run: macos/smoke.sh

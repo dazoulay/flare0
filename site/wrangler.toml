@@ -1,0 +1,12 @@
+# flare0.app, the page people download the Mac app from. Try it with:
+#   npx wrangler@4 dev --config site/wrangler.toml
+# and put it on the internet with "deploy" in place of "dev".
+name = "flare0-site"
+main = "worker.js"
+compatibility_date = "2026-06-01"
+routes = [{ pattern = "flare0.app", custom_domain = true }]
+
+[assets]
+directory = "public"
+binding = "ASSETS"
+run_worker_first = ["/download", "/appcast.xml"]

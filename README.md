@@ -134,18 +134,19 @@ src/demo.js            Simulated Cloudflare, GitHub, Wrangler and Claude, for th
 public/                The interface: index.html, style.css and ES modules under js/
 test/                  Tests
 macos/                 The Mac app: a window and a menu bar icon around the same server, in Swift
+site/                  flare0.app, the page the Mac app is downloaded from
 ```
 
 ### The Mac app
 
-A downloadable Mac app is being built and has not been released yet. It runs this same server with a Node of its own, in its own window. To build it on an Apple silicon Mac with Apple's command-line tools (`xcode-select --install`; Xcode is not needed):
+flare0 is also a Mac app for people who do not use a terminal: this same server with a Node of its own and every tool it drives inside the app, in its own window. On first opening it downloads Claude Code and walks through signing in to Claude, GitHub and Cloudflare. It can be reached from a phone by scanning a code, keeps pasted keys in the Keychain, and updates itself. It has not been released yet. To build it on an Apple silicon Mac with Apple's command-line tools (`xcode-select --install`; Xcode is not needed):
 
 ```sh
 macos/build.sh                  # makes macos/build/flare0.app, signed for this Mac only
 open macos/build/flare0.app
 ```
 
-The app keeps its data in `~/Library/Application Support/flare0`, apart from the command-line version's, and writes the server's output to `~/Library/Logs/flare0/server.log`. The words used for its parts are in [CONTEXT.md](CONTEXT.md) and the decisions behind it in [docs/adr](docs/adr).
+How it is put together, and how a release is made, is in [macos/README.md](macos/README.md). The words used for its parts are in [CONTEXT.md](CONTEXT.md) and the decisions behind it in [docs/adr](docs/adr). The page it is downloaded from is the Worker in [`site/`](site).
 
 Everything outside flare0 is reached through three injected functions (`fetch`, `exec`, `launch`), which is how the demo and the tests replace it. See [CONTRIBUTING.md](CONTRIBUTING.md) before sending a change.
 

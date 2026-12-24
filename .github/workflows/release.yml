@@ -1,0 +1,67 @@
+# Releases the Mac app when a version tag such as v1.0.0 is pushed: tests, builds, signs, has
+# Apple notarize it, and publishes the download and the update list as a GitHub release, which is
+# where flare0.app/download and the app's own updater find them. What each secret holds, and how
+# to make it, is in macos/README.md.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm test
+      - uses: actions/cache@v4
+        with:
+          path: macos/.cache
+          key: mac-tools-${{ hashFiles('macos/build.sh', 'macos/wrangler/package-lock.json') }}
+
+      - name: Put the signing certificate in a keychain of its own
+        env:
+          CERTIFICATE_P12: ${{ secrets.MAC_CERTIFICATE_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/flare0.keychain-db"
+          password=$(uuidgen)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          echo "$CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$CERTIFICATE_PASSWORD" -t cert -f pkcs12 -k "$keychain" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          rm "$RUNNER_TEMP/certificate.p12"
+
+      - name: Build, sign and notarize
+        env:
+          FLARE0_SIGN_IDENTITY: ${{ secrets.MAC_SIGN_IDENTITY }}
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+        run: |
+          umask 077
+          printf '%s' "$NOTARY_KEY_P8" > "$RUNNER_TEMP/notary.p8"
+          printf '%s' "$UPDATE_KEY" > "$RUNNER_TEMP/update.key"
+          NOTARY_KEY="$RUNNER_TEMP/notary.p8" SPARKLE_KEY_FILE="$RUNNER_TEMP/update.key" macos/release.sh "${GITHUB_REF_NAME#v}"
+
+      - name: Open it and check it came up
+        run: macos/smoke.sh
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" macos/build/release/*.dmg macos/build/release/appcast.xml --title "flare0 ${GITHUB_REF_NAME#v}" --generate-notes
+
+      - name: Remove the keys
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/update.key"
+          security delete-keychain "$RUNNER_TEMP/flare0.keychain-db" || true

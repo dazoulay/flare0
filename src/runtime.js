@@ -21,9 +21,9 @@ export function createRuntime({ dataDir, dbPath, fetch = globalThis.fetch, exec 
   const secrets = new Secrets({ store, exec, keychain });
   const settings = new Settings({ store, fetch, exec, secrets });
   const previews = new Previews({ launch, host: previewHost, share: sharePreviews });
-  const terminals = liveSessions ? new Terminals({ exec }) : null;
+  const terminals = liveSessions && !app ? new Terminals({ exec }) : null;
   const push = new Push({ store, fetch, log });
-  const service = new ProjectService({ store, settings, dataDir, exec, previews, terminals, repoPrefix, appDomains, transcriptsRoot, notify: (message) => push.send(message), log });
+  const service = new ProjectService({ store, settings, dataDir, exec, previews, terminals, terminalOffered: !app, repoPrefix, appDomains, transcriptsRoot, notify: (message) => push.send(message), log });
   const welcome = app ? new Welcome({ store, settings, exec, launch }) : null;
   // Its way in is made by the web server, which hands it over once it exists.
   const phone = app ? new PhoneAccess({ store, secrets, previews, launch, exec, home, confirm: phoneConfirm }) : null;
