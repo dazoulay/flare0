@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, extname, join, normalize } from 'node:path';
 import { spoken } from './claude.js';
@@ -238,6 +238,9 @@ export function createFakes(root, { delayMs = 0, fresh = false, serve = false } 
 
     // What the Mac app's welcome asks: is Claude Code here and signed in, and fetching it.
     // The Mac app, asked whether it opens at login.
+    // And whether macOS lets it show notifications: "ask" until the person has answered.
+    if (cmd === 'flare0-app' && args[0] === 'notifications') return state.fail.notices ? { code: 1, stdout: '', stderr: 'no' } : { code: 0, stdout: `${state.noticesAllowed ?? 'ask'}\n`, stderr: '' };
+    if (cmd === 'open') return { code: 0, stdout: '', stderr: '' };
     if (cmd === 'flare0-app' && args[0] === 'login-item') {
       if (state.fail.loginItem) return { code: 1, stdout: '', stderr: 'Operation not permitted' };
       if (args[1] !== 'status') state.loginItem = args[1] === 'on';
@@ -349,11 +352,13 @@ export function createFakes(root, { delayMs = 0, fresh = false, serve = false } 
     // A sign-in: says where to go in the browser, then, a moment later, has been agreed to there.
     const signIn = (says, agreed) => {
       queueMicrotask(() => options.onOutput?.(says));
-      setTimeout(() => {
+      const agreeing = setTimeout(() => {
         if (entry.stopped || entry.typed) return;
         if (!state.fail.signIn) agreed();
         finish(state.fail.signIn ? 1 : 0);
       }, state.signInMs);
+      // Given up on, it has nothing left to wait for.
+      exited.then(() => clearTimeout(agreeing));
       // A code typed to the sign-in ends it at once: the right one signs in, any other is refused.
       const write = (text) => {
         if (entry.stopped || entry.typed) return;
@@ -367,6 +372,12 @@ export function createFakes(root, { delayMs = 0, fresh = false, serve = false } 
     if (cmd === 'gh') return signIn('! One-time code (FLAR-E000) copied to clipboard\nOpen this URL to continue in your web browser: https://github.com/login/device\n', () => delete state.fail.gh);
     if (cmd === 'npx' && args.includes('login')) return signIn('Attempting to login via OAuth...\nVisit this link to authenticate: https://dash.cloudflare.com/oauth2/auth?demo\n', () => delete state.fail.wrangler);
     if (cmd === 'cloudflared' && args[1] === 'login') {
+      // As the real one does, it gives up at once when the home folder it is told of is not there.
+      if (options.env?.HOME && !existsSync(options.env.HOME)) {
+        queueMicrotask(() => options.onOutput?.(`mkdir ${options.env.HOME}/.cloudflared: no such file or directory\n`));
+        setTimeout(() => finish(1), 5);
+        return { exited, stop, write: () => {} };
+      }
       return signIn('Please open the following URL and log in with your Cloudflare account:\n\nhttps://dash.cloudflare.com/argotunnel?demo\n', () => {
         // Written under the home folder cloudflared was told of, and for the domain "chosen on the page".
         const home = options.env?.HOME ?? root;

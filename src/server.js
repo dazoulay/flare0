@@ -92,7 +92,7 @@ function sessionStore(store, password, KEY = 'web_sessions') {
 
 // `welcome`, `phone` and `lookAround` exist only in the Mac app. `back` is set in a "look around"
 // copy: the address of the real flare0 it was started from.
-export function createApp({ service, settings, transfer = null, updates = null, version = null, push = null, autostart = null, awake = null, folder = null, health = null, store = null, password = null, username = null, openNetwork = false, openTunnel = false, publicDir, welcome = null, phone = null, lookAround = null, back = null }) {
+export function createApp({ service, settings, transfer = null, notices = null, updates = null, version = null, push = null, autostart = null, awake = null, folder = null, health = null, store = null, password = null, username = null, openNetwork = false, openTunnel = false, publicDir, welcome = null, phone = null, lookAround = null, back = null }) {
   const root = resolve(publicDir);
   // A way in, and who it lets through. The first is the one flare0 was started with. The Mac app
   // can open a second for phones (see `door` below), which always asks for a password and cannot
@@ -193,6 +193,7 @@ export function createApp({ service, settings, transfer = null, updates = null, 
         if (b === 'password' && !c && method === 'PUT') return phone.setPassword((await readJson(req)).password);
         if (b === 'address' && !c && method === 'PUT') return phone.setLasting((await readJson(req)).hostname);
         if (b === 'address' && !c && method === 'DELETE') return phone.removeLasting();
+        if (b === 'address' && c === 'setup' && method === 'DELETE') return phone.cancelSetup();
       }
 
       // Notifications for this device: what it needs to subscribe, then on, off, and a trial one.
@@ -204,6 +205,13 @@ export function createApp({ service, settings, transfer = null, updates = null, 
       }
 
       // Whether flare0 starts when this computer does.
+      // Notifications on the Mac itself: only its own window switches them.
+      if (a === 'mac-notices' && notices && mac) {
+        if (method === 'GET' && !b) return notices.status();
+        if (method === 'PUT' && !b) return notices.set((await readJson(req)).on === true);
+        if (method === 'POST' && b === 'test' && !c) return { sent: notices.send({ kind: 'test', title: 'flare0', body: 'Notifications are working on this Mac.', url: '/#settings-notifications', tag: 'test' }) };
+        if (method === 'POST' && b === 'settings' && !c) return notices.openSettings();
+      }
       if (a === 'autostart' && autostart && mac && !b) {
         if (method === 'GET') return autostart.status();
         if (method === 'PUT') return autostart.set((await readJson(req)).on === true);

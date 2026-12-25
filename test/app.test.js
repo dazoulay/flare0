@@ -1,7 +1,7 @@
 // flare0 as the Mac app runs it: the welcome, phone access, the Keychain and Look around.
 
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -36,7 +36,7 @@ const caller = (base) => async (method, path, body, headers = {}) => {
 // The Mac app's server, with the phone's way in handed to phone access as the real start does.
 async function serveApp(t, options = {}) {
   const env = await makeEnv(t, { app: true, connect: false, ...options });
-  const server = createApp({ service: env.service, settings: env.settings, store: env.store, publicDir, welcome: env.welcome, phone: env.phone });
+  const server = createApp({ service: env.service, settings: env.settings, store: env.store, publicDir, welcome: env.welcome, phone: env.phone, notices: env.notices });
   env.phone.door = server.door;
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   t.after(() => new Promise((done) => (server.closeAllConnections(), server.close(done))));
@@ -403,11 +403,66 @@ test('phone access comes back on with flare0, tries again when its tunnel drops,
   assert.equal(env.phone.status().url, null);
 });
 
+test('the Mac shows notifications once they are switched on, and only its own window switches them', async (t) => {
+  const { env, call: mac } = await serveApp(t, { connect: true });
+  env.welcome.acceptTerms();
+  env.store.setSetting('welcome_done', '1');
+
+  // Off to begin with: nothing is said to the app, and macOS has not been asked.
+  assert.deepEqual((await mac('GET', '/api/mac-notices')).data, { available: true, on: false, allowed: 'ask' });
+  assert.deepEqual((await mac('POST', '/api/mac-notices/test')).data, { sent: false });
+  const made = env.service.create({ name: 'Quiet' });
+  await env.service.idle();
+  assert.deepEqual(env.said, []);
+
+  // Switched on, the app is told to ask macOS, and each thing worth knowing goes to it as one line.
+  assert.deepEqual((await mac('PUT', '/api/mac-notices', { on: true })).data, { available: true, on: true, allowed: 'ask' });
+  assert.deepEqual(env.said, ['flare0: allow notifications']);
+  env.state.noticesAllowed = 'yes';
+  assert.equal((await mac('GET', '/api/mac-notices')).data.allowed, 'yes');
+  assert.deepEqual((await mac('POST', '/api/mac-notices/test')).data, { sent: true });
+  const shown = () => env.said.filter((line) => line.startsWith('flare0: notify ')).map((line) => JSON.parse(Buffer.from(line.slice('flare0: notify '.length), 'base64').toString('utf8')));
+  assert.deepEqual(shown(), [{ kind: 'test', title: 'flare0', body: 'Notifications are working on this Mac.', url: '/#settings-notifications', tag: 'test' }]);
+  env.service.prompt(made.id, 'Add a title');
+  await env.service.idle();
+  await until(() => shown().length === 2, 'the finished turn to be told');
+  assert.deepEqual([shown()[1].kind, shown()[1].title, shown()[1].url, shown()[1].tag], ['done', 'Quiet', `/#project-${made.id}`, made.id]);
+  assert.equal(env.said.every((line) => !line.includes('\n')), true);
+
+  // Refused in System Settings, it says so, and offers the way there.
+  env.state.noticesAllowed = 'no';
+  assert.equal((await mac('GET', '/api/mac-notices')).data.allowed, 'no');
+  assert.deepEqual((await mac('POST', '/api/mac-notices/settings')).data, { ok: true });
+  assert.deepEqual(env.state.execs.at(-1).args, ['x-apple.systempreferences:com.apple.Notifications-Settings.extension']);
+
+  // Switched off, nothing more is said. And a phone is never offered the switch.
+  await mac('PUT', '/api/mac-notices', { on: false });
+  const before = env.said.length;
+  env.service.prompt(made.id, 'Add a footer');
+  await env.service.idle();
+  assert.equal(env.said.length, before);
+  const door = await env.phone.door({ password: () => 'a-long-password' });
+  t.after(() => door.close());
+  const entered = await fetch(`http://127.0.0.1:${door.port}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'a-long-password' }) });
+  const asPhone = { cookie: entered.headers.get('set-cookie').split(';')[0] };
+  assert.equal((await fetch(`http://127.0.0.1:${door.port}/api/projects`, { headers: asPhone })).status, 200);
+  assert.equal((await fetch(`http://127.0.0.1:${door.port}/api/mac-notices`, { headers: asPhone })).status, 404);
+});
+
 test('a lasting phone address is a name on the owner’s domain, made by cloudflared in three steps', async (t) => {
   const { env, call } = await serveApp(t);
   await call('PUT', '/api/phone', { on: true });
   await until(() => env.phone.status().state === 'on', 'phone access on');
   assert.equal((await call('PUT', '/api/phone/address', { hostname: 'not a name' })).status, 400);
+
+  // Setting one up can be given up on while Cloudflare's page is open, and begun again.
+  env.state.signInMs = 60_000;
+  await call('PUT', '/api/phone/address', { hostname: 'flare0.mine.example' });
+  await until(() => env.phone.status().setup?.url, 'the Cloudflare page to open');
+  const given = (await call('DELETE', '/api/phone/address/setup')).data;
+  assert.deepEqual([given.setup, given.lasting], [null, null]);
+  assert.equal(env.state.launches.find((entry) => entry.cmd === 'cloudflared' && entry.args[1] === 'login').stopped, true);
+  assert.equal(env.state.execs.filter((entry) => entry.cmd === 'cloudflared').length, 0);
 
   env.state.signInMs = 30;
   const started = (await call('PUT', '/api/phone/address', { hostname: 'Flare0.Mine.Example' })).data;
@@ -433,6 +488,8 @@ test('a lasting phone address is a name on the owner’s domain, made by cloudfl
   const cert = join(env.dataDir, 'cloudflared', '.cloudflared', 'cert.pem');
   const own = ['tunnel', '--origincert', cert];
   assert.equal(env.state.launches.find((entry) => entry.cmd === 'cloudflared' && entry.args[1] === 'login').env.HOME, join(env.dataDir, 'cloudflared'));
+  // That folder is made before cloudflared is started, which gives up at once without it.
+  assert.equal(statSync(join(env.dataDir, 'cloudflared')).mode & 0o777, 0o700);
   const made = env.state.execs.filter((entry) => entry.cmd === 'cloudflared').map((entry) => entry.args);
   const name = made[0].at(-1);
   assert.match(name, /^flare0-[0-9a-f]{8}$/);

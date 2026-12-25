@@ -36,6 +36,56 @@ export class LoginItem {
   }
 }
 
+// What the Mac app listens for on the server's output: a notification to show, as one line with
+// the message after it, and the person having switched notifications on.
+const NOTIFY = 'flare0: notify';
+const ALLOW = 'flare0: allow notifications';
+
+// Notifications on the Mac itself, shown by macOS under flare0's name when Claude has a question,
+// has finished, or has stopped with a problem. Off until switched on in Settings, since macOS
+// asks the person to allow them. The app shows them; `say` is how it is told, and `program` is the
+// app itself, asked what macOS allows: "yes", "no", or "ask" while the person has not answered.
+export class MacNotices {
+  constructor({ store, exec, program, say = (line) => console.log(line) }) {
+    Object.assign(this, { store, exec, program, say });
+  }
+
+  get on() {
+    return this.store.getSetting('mac_notices') === '1';
+  }
+
+  async status() {
+    let allowed = null;
+    try {
+      const result = await this.exec(this.program, ['notifications', 'status'], { timeoutMs: 15_000 });
+      if (result.code === 0 && ['yes', 'no', 'ask'].includes(result.stdout.trim())) allowed = result.stdout.trim();
+    } catch {}
+    return { available: allowed !== null, on: this.on, allowed };
+  }
+
+  async set(on) {
+    this.store.setSetting('mac_notices', on ? '1' : '0');
+    if (on) this.say(ALLOW);
+    return this.status();
+  }
+
+  // Shows one, if they are on. Whether flare0 is the app in front, where a notification would
+  // only repeat what is on screen, is for the app to say.
+  send({ kind = '', title = 'flare0', body = '', url = '', tag = '' }) {
+    if (!this.on) return false;
+    const message = { kind, title, body, url, tag };
+    for (const key of Object.keys(message)) message[key] = String(message[key]).replace(/\s+/g, ' ').slice(0, 400);
+    this.say(`${NOTIFY} ${Buffer.from(JSON.stringify(message)).toString('base64')}`);
+    return true;
+  }
+
+  // Opens the Mac's own settings at Notifications, where flare0 can be allowed again.
+  async openSettings() {
+    await this.exec('open', ['x-apple.systempreferences:com.apple.Notifications-Settings.extension'], { timeoutMs: 15_000 }).catch(() => {});
+    return { ok: true };
+  }
+}
+
 // Keeps the Mac from going to sleep by itself while flare0 runs, so a build carries on and the
 // phone still gets an answer. On unless switched off. caffeinate holds off sleep only while the
 // Mac is on power, and ends with flare0; closing the lid still puts the Mac to sleep.

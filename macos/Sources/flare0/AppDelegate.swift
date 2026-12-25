@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private let statusLine = NSMenuItem(title: "Starting…", action: nil, keyEquivalent: "")
   private var confirmedQuit = false
   private let updater = Updater()
+  private let notices = Notices()
   private let atLogin = NSMenuItem(title: "Open at Login", action: #selector(toggleAtLogin), keyEquivalent: "")
 
   func applicationDidFinishLaunching(_ notification: Notification) {
@@ -19,6 +20,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     server.onFront = { [weak self] in self?.browser.show() }
     server.canUpdate = updater.available
     server.onCheckUpdates = { [weak self] in self?.updater.check() }
+    server.onAllowNotices = { [weak self] in self?.notices.allow() }
+    server.onNotify = { [weak self] message in
+      self?.notices.show(title: message["title"] ?? "flare0", body: message["body"] ?? "", place: message["url"] ?? "", tag: message["tag"] ?? "", kind: message["kind"] ?? "")
+    }
+    // Clicking a notification opens the project it was about.
+    notices.onOpen = { [weak self] place in self?.browser.go(to: place) }
     // Opened by the Mac starting up, flare0 stays out of the way behind its menu bar icon.
     if !LoginItem.openedThisLaunch { browser.show() }
     server.start()

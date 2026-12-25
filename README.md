@@ -72,7 +72,7 @@ To see flare0 before signing in to anything, press **Look around first** on the 
 - **Move projects.** Export your projects to one file and import them in flare0 on another Mac, with their conversations. See [Move projects to another Mac](#move-projects-to-another-mac).
 - **Good engineering, built in.** flare0 carries [Matt Pocock's skills](https://github.com/mattpocock/skills) and sets every new project up for them, with nothing to answer. Claude keeps a glossary and a record of the decisions that matter, shapes the code into modules that are easy to change, and follows a method when something is broken.
 - **Architecture, security and costs.** A diagram read from the code, a review by Claude of what would make the app easier to change (it asks before changing anything), a set of automatic checks, and the last 30 days of use with an estimate of what it costs.
-- **A good Mac citizen.** Lives in the menu bar when its window is closed, opens when your Mac starts, keeps your projects in a folder you choose, keeps pasted keys in the Keychain, and updates itself.
+- **A good Mac citizen.** Lives in the menu bar when its window is closed, shows a notification when Claude has a question or has finished (switch it on under **Notifications** in Settings), opens when your Mac starts, keeps your projects in a folder you choose, keeps pasted keys in the Keychain, and updates itself.
 
 <p align="center">
   <picture>

@@ -6,7 +6,7 @@ import { nav } from '../nav.js';
 import { isOn, obstacle, turnOff, turnOn } from '../push.js';
 import { session } from '../session.js';
 import { EFFORTS, MODELS } from '../sheets.js';
-import { loadMachine, machineCard } from './machine.js';
+import { loadMachine, macNoticesCard, machineCard } from './machine.js';
 import { phoneCard } from './phone.js';
 import { termsSheet } from '../terms.js';
 import { moveCard } from './transfer.js';
@@ -275,7 +275,8 @@ export async function settingsView(my, wanted = null) {
       ],
     ],
     app ? ['remote', 'Remote access', [phoneCard(my), homeScreen]] : null,
-    ['notifications', 'Notifications', [notices]],
+    // In the Mac app the Mac itself shows them. A phone switches its own on in its own Settings.
+    ['notifications', 'Notifications', app ? [macNoticesCard(() => nav.isCurrent(my)), h('p', { class: 'muted center' }, 'To be notified on your phone as well, open Settings in flare0 on the phone.')] : [notices]],
     ['projects', 'Projects', [newProjects, moving]],
   ].filter(Boolean);
   // Opened on the tab the address names, else the one last looked at, else on Accounts while

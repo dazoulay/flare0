@@ -50,6 +50,14 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDeleg
     webView.load(URLRequest(url: url))
   }
 
+  // Goes to a place inside flare0, given as it is in an address: "/#project-…". The page is
+  // already loaded, so only the part after the # changes.
+  func go(to place: String) {
+    show()
+    guard let at = place.firstIndex(of: "#"), let data = try? JSONSerialization.data(withJSONObject: [String(place[at...])]), let list = String(data: data, encoding: .utf8) else { return }
+    webView.evaluateJavaScript("location.hash = \(list)[0]")
+  }
+
   func reload() {
     if let home, webView.url == nil { webView.load(URLRequest(url: home)) } else { webView.reload() }
   }

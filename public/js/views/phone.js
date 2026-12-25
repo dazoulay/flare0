@@ -23,9 +23,12 @@ async function copy(text) {
 function permanentSetup(status, domains, act) {
   const { setup } = status;
   if (setup?.state === 'running') {
-    return setup.step === 'allow'
-      ? [waiting('A Cloudflare page has opened in your browser. Choose your domain there and press Authorize.'), setup.url ? h('p', { class: 'muted' }, out(setup.url, 'Open the page again')) : null]
-      : [waiting('Making the address. This takes a few seconds…')];
+    // Only once cloudflared has a page to show is it said to have opened.
+    const cancel = h('button', { type: 'button', onclick: () => act('DELETE', '/phone/address/setup') }, 'Cancel');
+    if (setup.step !== 'allow') return [waiting('Making the address. This takes a few seconds…')];
+    return setup.url
+      ? [waiting('A Cloudflare page has opened in your browser. Choose your domain there and press Authorize.'), h('div', { class: 'actions' }, out(setup.url, 'Open the page again'), cancel)]
+      : [waiting('Opening a Cloudflare page in your browser…'), h('div', { class: 'actions' }, cancel)];
   }
   if (!domains.length) {
     return [

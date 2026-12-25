@@ -11,6 +11,12 @@ if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "login-item" {
   exit(LoginItem.run(Array(CommandLine.arguments.dropFirst(2))))
 }
 
+// Run as `flare0 notifications status`, it is the server asking whether macOS lets flare0 show
+// notifications.
+if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "notifications" {
+  exit(Notices.run(Array(CommandLine.arguments.dropFirst(2))))
+}
+
 // What the shell prints is read a line at a time, whether by a person or by a file.
 setvbuf(stdout, nil, _IOLBF, 0)
 

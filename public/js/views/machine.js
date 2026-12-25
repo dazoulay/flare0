@@ -120,3 +120,46 @@ export function machineForm(machine, saved) {
   });
   return form;
 }
+
+// Notifications shown by the Mac itself, in the Mac app: a switch, a test, and what to do when
+// macOS is not letting flare0 show them. `alive` says whether Settings is still the screen shown.
+export function macNoticesCard(alive = () => true) {
+  const card = h('section', { class: 'card stack' });
+  let looks = 0;
+  async function draw() {
+    const state = await api('GET', '/mac-notices').catch(() => null);
+    if (!alive()) return;
+    if (!state?.available) return card.replaceChildren(h('div', { class: 'row' }, h('h2', {}, 'On this Mac'), h('span', { class: 'muted' }, 'Not available')), h('p', { class: 'muted' }, 'This copy of flare0 cannot show notifications on the Mac.'));
+    const act = (work, done) => async (event) => {
+      event.target.disabled = true;
+      try {
+        await work();
+        if (done) toast(done);
+      } catch (err) {
+        toast(err.message);
+      }
+      draw();
+    };
+    const blocked = state.on && state.allowed === 'no';
+    card.replaceChildren(
+      ...[
+        h('div', { class: 'row' }, h('h2', {}, 'On this Mac'), h('span', { class: 'muted' }, blocked ? 'Blocked by macOS' : state.on ? 'On' : 'Off')),
+        h('p', { class: 'muted' }, 'Get a notification on this Mac when Claude asks a question, finishes, or stops with a problem, while you are doing something else. Click it to open the project.'),
+        blocked ? h('p', { class: 'error', role: 'alert' }, 'macOS is not letting flare0 show notifications. In System Settings, choose Notifications, then flare0, and switch on Allow notifications.') : null,
+        state.on && state.allowed === 'ask' ? h('p', { class: 'muted' }, 'macOS is asking whether flare0 may show notifications. Choose Allow.') : null,
+        h(
+          'div',
+          { class: 'actions' },
+          !state.on ? h('button', { class: 'primary', type: 'button', onclick: act(() => ((looks = 0), api('PUT', '/mac-notices', { on: true }))) }, 'Turn on') : null,
+          blocked ? h('button', { class: 'primary', type: 'button', onclick: act(() => api('POST', '/mac-notices/settings')) }, 'Open System Settings') : null,
+          state.on && state.allowed === 'yes' ? h('button', { type: 'button', onclick: act(() => api('POST', '/mac-notices/test'), 'Test sent') }, 'Send a test') : null,
+          state.on ? h('button', { type: 'button', onclick: act(() => api('PUT', '/mac-notices', { on: false })) }, 'Turn off') : null,
+        ),
+      ].filter(Boolean),
+    );
+    // The answer to macOS's question, or a change made in System Settings, shows without a reload.
+    if (state.on && state.allowed !== 'yes' && looks++ < 40) setTimeout(() => alive() && draw(), 1500);
+  }
+  draw();
+  return card;
+}

@@ -1,5 +1,5 @@
 import { randomBytes, randomInt } from 'node:crypto';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { HttpError, addressIsPublic, exec as realExec, launch as realLaunch } from './util.js';
@@ -275,7 +275,9 @@ export class PhoneAccess {
     if (existsSync(this.#cert) && wrong()) rmSync(this.#cert, { force: true });
     if (!existsSync(this.#cert)) {
       let said = '';
-      // cloudflared writes the permission under the home folder it is told of: flare0's own.
+      // cloudflared writes the permission under the home folder it is told of: flare0's own,
+      // which has to be there already.
+      mkdirSync(this.keep, { recursive: true, mode: 0o700 });
       setup.handle = this.launch('cloudflared', ['tunnel', 'login'], {
         env: { HOME: this.keep },
         onOutput: (text) => {
@@ -286,6 +288,8 @@ export class PhoneAccess {
       await setup.handle.exited;
       setup.handle = null;
       if (this.#setup !== setup) return;
+      // Ended before it had a page to show, cloudflared says why on its last line.
+      if (!existsSync(this.#cert) && !setup.url) throw new Error(`Cloudflare's page could not be opened${said.trim() ? `: ${said.trim().split('\n').at(-1).replace(/^.*?(ERR|error)\s*/i, '').slice(0, 300)}` : '. Try again.'}`);
       if (!existsSync(this.#cert)) throw new Error('Cloudflare was not given permission. Try again, and press Authorize on the page that opens.');
       // The person is on Cloudflare's page in the browser. The code to scan is back in flare0.
       this.front();
@@ -318,6 +322,13 @@ export class PhoneAccess {
     this.store.setSetting('phone_cert', 'own');
     if (before) await this.#cloudflared(before).catch(() => {});
     await this.#restart();
+  }
+
+  // Gives up on an address being set up, leaving the one in use as it is.
+  cancelSetup() {
+    this.#setup?.handle?.stop();
+    this.#setup = null;
+    return this.status();
   }
 
   // Goes back to an address that changes. The name stays in the domain's records, pointing

@@ -22,10 +22,15 @@ final class Server {
   var canUpdate = false
   /// Settings has a button that asks for a look for a newer flare0.
   var onCheckUpdates: (() -> Void)?
+  /// The server has something to tell the person: a title, what to say, and where it leads.
+  var onNotify: (([String: String]) -> Void)?
+  /// Notifications on this Mac were switched on in Settings, so macOS is asked to allow them.
+  var onAllowNotices: (() -> Void)?
 
   private var process: Process?
   private var input: Pipe?
   private var output = ""
+  private var unread = "" // what the server wrote since its last whole line
   private var stopping = false
   private let log: FileHandle?
 
@@ -113,6 +118,16 @@ final class Server {
     let said = String(decoding: data, as: UTF8.self)
     if said.contains("flare0: bring the window forward") { onFront?() }
     if said.contains("flare0: check for updates") { onCheckUpdates?() }
+    // A notification comes as one line, which may arrive in pieces.
+    unread += said
+    var lines = unread.components(separatedBy: "\n")
+    unread = lines.removeLast()
+    if unread.count > 100_000 { unread = "" }
+    for line in lines {
+      if line == "flare0: allow notifications" { onAllowNotices?() }
+      guard line.hasPrefix("flare0: notify "), let data = Data(base64Encoded: String(line.dropFirst("flare0: notify ".count))) else { continue }
+      if let message = try? JSONSerialization.jsonObject(with: data) as? [String: String] { onNotify?(message) }
+    }
     if state == .starting, output.contains("flare0 is running at"), let url = URL(string: "http://127.0.0.1:\(port)/") {
       set(.running(url))
     }
