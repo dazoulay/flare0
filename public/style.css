@@ -139,9 +139,12 @@ button:disabled { opacity: 0.45; cursor: default; }
 .segmented.mode { overflow-x: auto; scrollbar-width: none; }
 .segmented.mode button { flex: 1 0 auto; padding: 0 0.7rem; min-height: 1.8rem; border-radius: 2rem; background: var(--surface); }
 .segmented.mode button[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 20%, var(--surface)); color: var(--accent); }
-.segmented.mode button.chats { flex: 0 0 auto; width: 2rem; padding: 0; background: transparent; color: var(--muted); }
-.segmented.mode button.chats:hover { color: var(--text); }
-.segmented.mode button.chats .glyph { width: 1.15rem; height: 1.15rem; }
+.segmented.mode button.chat-pick { flex: 0 1 auto; max-width: 100%; gap: 0.4rem; padding: 0 0.85rem; color: var(--text); }
+.segmented.mode button.chat-pick .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.segmented.mode button.chat-pick .drop { flex: none; color: var(--muted); font-size: 0.7rem; }
+.segmented.mode button.chat-pick[aria-pressed='true'] { color: var(--accent); }
+.segmented.mode button.chat-pick:disabled { opacity: 1; }
+.segmented.mode button.chat-pick:disabled .drop { visibility: hidden; }
 button.pick .muted { flex: none; white-space: nowrap; font-weight: 400; }
 button.pick .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -370,6 +373,20 @@ button.meter:hover { color: var(--text); background: transparent; }
 .md hr { width: 100%; border: 0; border-top: 1px solid var(--line); }
 .md blockquote { padding-left: 0.7rem; display: flex; flex-direction: column; gap: 0.4rem; border-left: 3px solid var(--line); color: var(--muted); }
 .md .scroll { overflow-x: auto; }
+.md h4, .md h5, .md h6 { font-weight: 700; }
+.md li > ul, .md li > ol { margin-top: 0.25rem; }
+.md li.task { list-style: none; }
+.md li.task > input { width: 1rem; height: 1rem; margin: 0 0.45rem 0 -1.3rem; vertical-align: -0.12em; accent-color: var(--accent); }
+.md s { color: var(--muted); }
+.md img { max-width: 100%; height: auto; max-height: 20rem; object-fit: contain; object-position: left center; border-radius: 0.5rem; vertical-align: middle; }
+/* A whole document, as against a reply: real heading levels and room to read. */
+.md.doc { gap: 0.8rem; font-size: 0.95rem; line-height: 1.55; overflow-wrap: anywhere; }
+.md.doc h3 { margin-top: 0.3rem; font-size: 1.45rem; line-height: 1.25; letter-spacing: -0.02em; }
+.md.doc h4 { margin-top: 0.5rem; padding-bottom: 0.3rem; border-bottom: 1px solid var(--line); font-size: 1.15rem; line-height: 1.3; }
+.md.doc h5 { margin-top: 0.3rem; font-size: 1rem; }
+.md.doc h6 { font-size: 0.9rem; color: var(--muted); }
+.md.doc pre { font-size: 0.8rem; line-height: 1.5; }
+.md.doc pre.front { color: var(--muted); }
 .md table { border-collapse: collapse; font-size: 0.875rem; }
 .md th, .md td { padding: 0.3rem 0.5rem; border: 1px solid var(--line); text-align: left; vertical-align: top; }
 
@@ -500,6 +517,11 @@ button.attach { flex: none; width: 2.6rem; min-height: 2.6rem; padding: 0; borde
 /* Something worth knowing that is not an error. */
 p.notice { margin: 0; padding: 0.75rem 0.95rem; border-radius: 1rem; background: color-mix(in srgb, var(--accent) 13%, transparent); font-size: 0.9rem; }
 pre.code { margin: 0; max-height: 65dvh; padding: 0.8rem; border-radius: 1rem; background: var(--field); font-size: 0.75rem; line-height: 1.5; overflow: auto; white-space: pre; tab-size: 2; }
+pre.code.lines { counter-reset: line; }
+pre.code.lines > span::before { counter-increment: line; content: counter(line); display: inline-block; width: calc(var(--digits, 3) * 1ch); margin-right: 1.5ch; color: var(--muted); opacity: 0.75; text-align: right; user-select: none; -webkit-user-select: none; }
+.file-view { min-width: 0; display: flex; flex-direction: column; gap: 0.75rem; }
+.file-view img.picture { max-width: 100%; max-height: 65dvh; align-self: center; border-radius: 0.6rem; }
+dialog:has(.file-view) { max-width: 52rem; }
 pre.code.diff .add { color: var(--ok); }
 pre.code.diff .del { color: var(--bad); }
 pre.code.diff .hunk { color: var(--muted); }

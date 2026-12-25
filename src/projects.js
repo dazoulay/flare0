@@ -24,6 +24,7 @@ const MAX_FILES = 8;
 const MAX_QUEUED = 10;
 const MAX_ATTACHMENT_BYTES = 25_000_000;
 const MAX_FILE_BYTES = 300_000;
+const MAX_PICTURE_BYTES = 8_000_000;
 const MAX_DIFF = 200_000;
 const DOMAIN = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
 const DOMAIN_LINE = /^routes = .*# custom domain, managed by (?:flare0|Appflare)\n/m; // the old name too, for projects made before the rename
@@ -276,6 +277,8 @@ export class ProjectService {
       effort: project.effort ?? this.settings.defaults().effort,
       // The model that last answered in this conversation, and how full its memory is.
       context: this.store.context(id),
+      // The conversation in use, by what was first asked in it.
+      chat: { title: this.conversations(id).find((entry) => entry.current)?.title ?? null },
       dir: this.dir(project),
       liveSession: { available: !!this.terminals, ...(this.terminalOffered ? {} : { offered: false }), open: this.#sessions.has(id), attach: Terminals.attachCommand(project) },
       // v1 is the first saved change. Which one the code is on, and which one is on the internet.
@@ -763,9 +766,20 @@ export class ProjectService {
   async file(id, path) {
     if (!(await this.files(id)).includes(path)) throw new HttpError(404, 'File not found');
     const bytes = await readFile(join(this.dir(this.#get(id)), path));
-    if (bytes.length > MAX_FILE_BYTES) return { path, text: null, note: 'This file is too large to show.' };
-    if (bytes.includes(0)) return { path, text: null, note: 'This file is not text.' };
-    return { path, text: bytes.toString('utf8') };
+    // A picture is shown as one, which `picture` below hands over.
+    const picture = !!ICON_TYPES[extname(path).toLowerCase()] && bytes.length <= MAX_PICTURE_BYTES;
+    if (bytes.length > MAX_FILE_BYTES) return { path, text: null, picture, note: 'This file is too large to show.' };
+    if (bytes.includes(0)) return { path, text: null, picture, note: 'This file is not text.' };
+    return { path, text: bytes.toString('utf8'), picture };
+  }
+
+  // A picture among the project's files, for the route that serves it.
+  async picture(id, path) {
+    const type = ICON_TYPES[extname(path).toLowerCase()];
+    if (!type || !(await this.files(id)).includes(path)) throw new HttpError(404, 'Picture not found');
+    const content = await readFile(join(this.dir(this.#get(id)), path));
+    if (content.length > MAX_PICTURE_BYTES) throw new HttpError(413, 'This picture is too large to show.');
+    return { type, content };
   }
 
   // What one turn changed, as a diff.

@@ -1,6 +1,6 @@
 import { renderScreen } from '../ansi.js';
 import { api } from '../api.js';
-import { announce, glyph, h, openSheet, scrollPage, setTitle, sheet, swap, toast, view } from '../dom.js';
+import { announce, h, openSheet, scrollPage, setTitle, sheet, swap, toast, view } from '../dom.js';
 import { markdown } from '../markdown.js';
 import { markSeen, recent } from '../home.js';
 import { nav } from '../nav.js';
@@ -17,7 +17,7 @@ import { takeOverCard } from './takeover.js';
 import { versionsPanel } from './versions.js';
 
 // The views behind the Code and Hosting tabs, in the order they are offered.
-const CODE_VIEWS = [['code', 'Files'], ['vers', 'Versions'], ['arch', 'Architecture'], ['safe', 'Security']];
+const CODE_VIEWS = [['vers', 'Versions'], ['code', 'Files'], ['arch', 'Architecture'], ['safe', 'Security']];
 const HOST_VIEWS = [['host', 'Overview'], ['stat', 'Analytics'], ['cost', 'Costs']];
 const lastIn = new Map();
 const RUN_LABEL = { setup: 'Setting up', deploy: 'Deploying', push: 'Push to GitHub', repo: 'Creating the repo', rewind: 'Rewinding' };
@@ -723,7 +723,17 @@ export async function projectView(id, my) {
     for (const views of [CODE_VIEWS, HOST_VIEWS]) if (views.some(([value]) => value === tab)) lastIn.set(views, tab);
     const buildButton = h('button', { type: 'button', 'aria-pressed': String(building), onclick: () => building || showTab('chat') }, planning ? 'Plan' : 'Build');
     drawPreview();
-    const tabsKey = JSON.stringify([project.status, tab, planning, project.busy, project.liveSession.open]);
+    // The chat in use, by name, is also the way to the others: a new one, or an earlier one to return
+    // to. Where there is a terminal too, it first leads back from there.
+    const chatTitle = project.chat?.title ?? 'New chat';
+    const terminal = project.liveSession.offered !== false;
+    const chatsButton = h(
+      'button',
+      { class: 'chat-pick', type: 'button', 'aria-pressed': terminal ? String(tab === 'chat') : null, 'aria-haspopup': 'dialog', disabled: tab === 'chat' && (project.busy || project.liveSession.open), 'aria-label': `Chat: ${chatTitle}. Start a new chat or return to an earlier one`, title: 'Chats', onclick: () => (tab === 'chat' ? chatsSheet(id, () => refresh().then(() => showTab('chat')).catch(() => {})) : showTab('chat')) },
+      h('span', { class: 'name' }, chatTitle),
+      h('span', { class: 'drop', 'aria-hidden': 'true' }, '▾'),
+    );
+    const tabsKey = JSON.stringify([project.status, tab, planning, project.busy, project.liveSession.open, chatTitle]);
     if (tabsKey === tabsDrawn) return;
     tabsDrawn = tabsKey;
     swap(
@@ -734,7 +744,7 @@ export async function projectView(id, my) {
             // Three places, each with its own short row of views underneath: making the app, its code, and where it runs.
             h('div', { class: 'segmented wide tabs', role: 'group', 'aria-label': 'View' }, buildButton, groupButton(CODE_VIEWS, 'Code'), groupButton(HOST_VIEWS, 'Hosting')),
             ...[[CODE_VIEWS, 'Code views'], [HOST_VIEWS, 'Hosting views']].filter(([views]) => views.some(([value]) => value === tab)).map(([views, label]) => h('div', { class: 'segmented wide mode', role: 'group', 'aria-label': label }, views.map(([value, name]) => tabButton(value, name)))),
-            ...(building ? [h('div', { class: 'segmented wide mode', role: 'group', 'aria-label': 'How to build' }, tabButton('chat', 'Chat'), project.liveSession.offered === false ? null : tabButton('live', 'Terminal'), h('button', { class: 'chats', type: 'button', disabled: project.busy || project.liveSession.open, 'aria-label': 'Chats: start a new one or return to an earlier one', title: 'Chats', onclick: () => chatsSheet(id, () => refresh().then(() => showTab('chat')).catch(() => {})) }, glyph('history')))] : []),
+            ...(building ? [h('div', { class: 'segmented wide mode', role: 'group', 'aria-label': 'How to build' }, chatsButton, terminal ? tabButton('live', 'Terminal') : null)] : []),
           ],
     );
   }

@@ -357,6 +357,14 @@ export function createApp({ service, settings, transfer = null, notices = null, 
           res.end(await service.reviewPage(b));
           return RAW;
         }
+        if (b && c === 'files' && method === 'GET' && url.searchParams.has('picture')) {
+          // A picture from the project, shown where its files are read. Its author's file, not ours:
+          // served as a picture only, shut in a sandbox like the app's icon.
+          const { type, content } = await service.picture(b, url.searchParams.get('path') ?? '');
+          res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache', 'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'", 'X-Content-Type-Options': 'nosniff' });
+          res.end(content);
+          return RAW;
+        }
         if (b && c === 'files' && method === 'GET') return url.searchParams.has('path') ? service.file(b, url.searchParams.get('path')) : service.files(b);
         if (b && c === 'versions' && method === 'GET') return service.versions(b);
         if (b && c === 'versions' && method === 'POST') {

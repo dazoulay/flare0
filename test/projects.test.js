@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -938,6 +939,21 @@ test('project files can be read, but only the ones in the repository', async (t)
   assert.match((await env.service.file(project.id, 'src/index.js')).text, /export default/);
   await assert.rejects(env.service.file(project.id, '../../flare0.db'), { status: 404 });
   await assert.rejects(env.service.file(project.id, '.git/config'), { status: 404 });
+
+  // A picture in the repository is handed over as one; nothing else is, and nothing from outside.
+  const dir = env.service.dir(project);
+  mkdirSync(join(dir, 'public'), { recursive: true });
+  writeFileSync(join(dir, 'public', 'logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]));
+  writeFileSync(join(dir, 'public', 'loose.png'), 'not in the repository');
+  execFileSync('git', ['add', 'public/logo.png'], { cwd: dir });
+  assert.deepEqual(await env.service.file(project.id, 'public/logo.png'), { path: 'public/logo.png', text: null, picture: true, note: 'This file is not text.' });
+  assert.equal((await env.service.file(project.id, 'src/index.js')).picture, false);
+  const { type, content } = await env.service.picture(project.id, 'public/logo.png');
+  assert.equal(type, 'image/png');
+  assert.equal(content.length, 7);
+  await assert.rejects(env.service.picture(project.id, 'src/index.js'), { status: 404 });
+  await assert.rejects(env.service.picture(project.id, 'public/loose.png'), { status: 404 });
+  await assert.rejects(env.service.picture(project.id, '../../secret.png'), { status: 404 });
 });
 
 test("an app's own icon is found from its page and offered in the list, never from outside the app", async (t) => {
