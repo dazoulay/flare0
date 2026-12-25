@@ -38,7 +38,7 @@ function draw() {
 // One sign-in after another, each the same as in the welcome.
 function open() {
   if (how !== 'here') {
-    location.hash = '#settings';
+    location.hash = '#settings-accounts';
     return;
   }
   const parts = lapsed.map((key) => {

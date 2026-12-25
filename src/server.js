@@ -92,7 +92,7 @@ function sessionStore(store, password, KEY = 'web_sessions') {
 
 // `welcome`, `phone` and `lookAround` exist only in the Mac app. `back` is set in a "look around"
 // copy: the address of the real flare0 it was started from.
-export function createApp({ service, settings, updates = null, version = null, push = null, autostart = null, awake = null, folder = null, health = null, store = null, password = null, username = null, openNetwork = false, openTunnel = false, publicDir, welcome = null, phone = null, lookAround = null, back = null }) {
+export function createApp({ service, settings, transfer = null, updates = null, version = null, push = null, autostart = null, awake = null, folder = null, health = null, store = null, password = null, username = null, openNetwork = false, openTunnel = false, publicDir, welcome = null, phone = null, lookAround = null, back = null }) {
   const root = resolve(publicDir);
   // A way in, and who it lets through. The first is the one flare0 was started with. The Mac app
   // can open a second for phones (see `door` below), which always asks for a password and cannot
@@ -157,6 +157,8 @@ export function createApp({ service, settings, updates = null, version = null, p
           // Only said where it applies: in the Mac app's own window, and in a "look around" copy.
           ...(mac && (welcome || phone) ? { welcome: !!welcome?.needed(), phone: !!phone } : {}),
           ...(back ? { lookAround: back } : {}),
+          // Which flare0 this is, shown beside its name to whoever is signed in.
+          ...(version && authed(req, way) ? { version } : {}),
           // A signed-in phone is told the address that never changes, when there is one, so it
           // can tell whether it is on it: only then is an icon on its Home Screen worth making.
           ...(!mac && phone && authed(req, way) ? { permanent: phone.lasting?.hostname ?? null } : {}),
@@ -198,7 +200,7 @@ export function createApp({ service, settings, updates = null, version = null, p
         if (method === 'GET' && !b) return push.status();
         if (method === 'POST' && !b) return push.subscribe((await readJson(req)).subscription);
         if (method === 'DELETE' && !b) return push.unsubscribe((await readJson(req)).endpoint);
-        if (method === 'POST' && b === 'test' && !c) return { sent: await push.send({ kind: 'test', title: 'flare0', body: 'Notifications are working on this device.', url: '/#settings', tag: 'test' }) };
+        if (method === 'POST' && b === 'test' && !c) return { sent: await push.send({ kind: 'test', title: 'flare0', body: 'Notifications are working on this device.', url: '/#settings-notifications', tag: 'test' }) };
       }
 
       // Whether flare0 starts when this computer does.
@@ -230,6 +232,19 @@ export function createApp({ service, settings, updates = null, version = null, p
       if (a === 'app' && mac && updates && b === 'update' && !c && method === 'POST') {
         updates();
         return { asked: true };
+      }
+
+      // Projects written to a file, and brought in from one. The file is on the Mac and is chosen
+      // on its screen, so like the rest of these it is not offered to a phone.
+      if (a === 'transfer' && transfer && mac) {
+        if (!b && method === 'GET') return transfer.status();
+        if (welcome?.needed()) throw new HttpError(409, 'Finish setting up flare0 first');
+        if (b === 'export' && !c && method === 'POST') return transfer.save(await readJson(req));
+        if (b === 'open' && !c && method === 'POST') return transfer.open(await readJson(req));
+        if (b === 'import' && !c && method === 'POST') {
+          res.statusCode = 202;
+          return transfer.bring(await readJson(req));
+        }
       }
 
       if (a === 'commands' && !b && method === 'GET') return service.commands();
@@ -351,8 +366,13 @@ export function createApp({ service, settings, updates = null, version = null, p
           service.stopPreview(b);
           return { preview: null };
         }
+        // What a project brought in from another flare0 needs before it goes live here.
+        if (b && c === 'arrival' && method === 'GET') return (await service.arrival(b)) ?? { checks: [] };
+        if (b && c === 'arrival' && method === 'PUT') return service.relink(b, await readJson(req));
         if (b && c === 'deploy' && method === 'POST') {
-          service.deploy(b);
+          // Sent with nothing, except from Hosting on a project that came from another flare0.
+          const body = Number(req.headers['content-length']) > 0 ? await readJson(req) : {};
+          await service.deploy(b, { arrived: body.arrived === true });
           res.statusCode = 202;
           return { ok: true };
         }

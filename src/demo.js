@@ -119,6 +119,7 @@ export function createFakes(root, { delayMs = 0, fresh = false, serve = false } 
     if (target.host === 'api.github.com') {
       if (state.fail.github) return json({ message: 'Bad credentials' }, 401);
       if (target.pathname === '/user') return json({ login: 'demo', id: 1 });
+      if (target.pathname === '/user/orgs') return json((state.orgs ?? []).map((login) => ({ login })));
       if (target.pathname === '/user/repos' && method === 'POST') {
         if (state.repos.has(body.name)) {
           return json({ message: 'Repository creation failed.', errors: [{ message: 'name already exists on this account' }] }, 422);
@@ -177,6 +178,15 @@ export function createFakes(root, { delayMs = 0, fresh = false, serve = false } 
         if (state.fail.deleteWorker) return cfError(state.fail.deleteWorker, 500);
         return state.workers.delete(match[1]) ? ok(null) : cfError('Worker not found', 404);
       }
+      // Whether a store an app is bound to is on this account.
+      if ((match = path.match(/\/storage\/kv\/namespaces\/([^/]+)$/)) && method === 'GET') {
+        if (state.fail.stores) return cfError('Authentication error', 403, 10000);
+        return (state.kv ?? new Set()).has(match[1]) ? ok({ id: match[1], title: 'data' }) : cfError('namespace not found', 404, 10013);
+      }
+      if ((match = path.match(/\/d1\/database\/([^/]+)$/)) && method === 'GET') {
+        if (state.fail.stores) return cfError('Authentication error', 403, 10000);
+        return state.d1.has(match[1]) ? ok({ uuid: match[1], name: state.d1.get(match[1]) }) : cfError('Database not found', 404, 7404);
+      }
       if (path.endsWith('/d1/database') && method === 'POST') {
         const uuid = randomUUID();
         state.d1.set(uuid, body.name);
@@ -192,7 +202,16 @@ export function createFakes(root, { delayMs = 0, fresh = false, serve = false } 
   async function exec(cmd, args, options = {}) {
     if (cmd === 'claude') options = { ...options, input: spoken(options.input) };
     state.execs.push({ cmd, args, cwd: options.cwd, env: options.env ?? {}, input: options.input });
-    if (cmd === 'git') return realExec(cmd, args, options);
+    // Fetching from GitHub fetches from the pretend one: whoever is named as the owner, the
+    // repository of that name is the one on disk here, if there is one.
+    if (cmd === 'git' && args[0] === 'clone') {
+      const name = args.find((arg) => arg.startsWith('https://github.com/'))?.match(/\/([^/]+)\.git$/)?.[1];
+      const repo = state.repos.get(name);
+      if (!repo) return { code: 128, stdout: '', stderr: 'remote: Repository not found.\nfatal: repository not found' };
+      return realExec(cmd, args.map((arg) => (arg.startsWith('https://github.com/') ? repo.path : arg)), options);
+    }
+    // Git and tar stay real: they only touch the files they are pointed at.
+    if (cmd === 'git' || cmd === 'tar') return realExec(cmd, args, options);
 
     if (cmd === 'tmux') {
       const rest = args.slice(2);
@@ -225,6 +244,11 @@ export function createFakes(root, { delayMs = 0, fresh = false, serve = false } 
       return { code: 0, stdout: state.loginItem ? 'on\n' : 'off\n', stderr: '' };
     }
     // The Mac's folder chooser: the person picks a folder, or cancels.
+    // The Mac's panels for naming a file to save and for picking one, which answer the same way.
+    if (cmd === 'osascript' && /choose file/.test(args[1] ?? '')) {
+      const chosen = /choose file name/.test(args[1]) ? (state.savedAs ?? join(root, 'flare0-projects.flare0projects')) : (state.chosenFile ?? state.savedAs ?? join(root, 'flare0-projects.flare0projects'));
+      return state.fail.choose ? { code: 1, stdout: '', stderr: 'User canceled. (-128)' } : { code: 0, stdout: `${chosen}\n`, stderr: '' };
+    }
     if (cmd === 'osascript') return state.chosenFolder ? { code: 0, stdout: `${state.chosenFolder}/\n`, stderr: '' } : { code: 1, stdout: '', stderr: 'User canceled. (-128)' };
     if (cmd === 'claude' && state.claudeMissing) throw Object.assign(new Error('spawn claude ENOENT'), { code: 'ENOENT' });
     if (cmd === 'claude' && args[0] === 'auth') return { code: state.claudeSignedIn ? 0 : 1, stdout: JSON.stringify({ loggedIn: state.claudeSignedIn }), stderr: '' };

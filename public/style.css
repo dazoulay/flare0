@@ -290,6 +290,13 @@ a.waiting span { color: var(--accent); }
 
 /* The prompt floats over the page, clear of the edges. */
 .dock { position: fixed; left: 0.6rem; right: 0.6rem; bottom: calc(0.6rem + var(--bottom)); z-index: 4; max-width: 34.8rem; margin: 0 auto; padding: 0.5rem; display: flex; flex-direction: column; gap: 0.5rem; border: 1px solid var(--line); border-radius: 1.8rem; background: color-mix(in srgb, var(--raised) 88%, transparent); backdrop-filter: blur(22px) saturate(1.4); -webkit-backdrop-filter: blur(22px) saturate(1.4); box-shadow: var(--shadow); }
+/* What a project brought in from another flare0 needs, a line each. */
+.check { display: flex; gap: 0.6rem; font-size: 0.9rem; overflow-wrap: anywhere; }
+.check b { flex: none; width: 1.3rem; height: 1.3rem; display: grid; place-items: center; border-radius: 50%; font-size: 0.8rem; background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+.check.stuck b { background: color-mix(in srgb, var(--bad) 18%, transparent); color: var(--bad); }
+.check.unsure b { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
+ul.notes { margin: 0; padding-left: 1.1rem; display: flex; flex-direction: column; gap: 0.3rem; }
+ul.notes ul.notes { margin-top: 0.3rem; }
 .envs { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
 .envs > div { padding: 0.7rem 0.9rem; display: flex; flex-direction: column; gap: 0.1rem; border-radius: 1rem; background: var(--field); font-size: 0.8rem; }
 .envs b { font-size: 1.5rem; letter-spacing: -0.02em; }
@@ -407,6 +414,7 @@ iframe.review { display: block; width: 100%; height: min(70vh, 40rem); border: 1
 
 .brand { display: flex; align-items: center; gap: 0.55rem; }
 .brand img { width: 1.7rem; height: 1.7rem; border-radius: 0.45rem; }
+.brand .release { align-self: flex-end; margin: 0 0 0.28rem -0.25rem; line-height: 1; color: var(--muted); font-size: 0.7rem; font-weight: 600; letter-spacing: 0; }
 .splash { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 0.9rem; font-size: 1.6rem; font-weight: 800; letter-spacing: -0.035em; animation: breathe 1.6s ease-in-out infinite; }
 .splash img { width: 4.5rem; height: 4.5rem; border-radius: 1.1rem; }
 @keyframes breathe { 50% { opacity: 0.55; } }

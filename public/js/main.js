@@ -15,7 +15,8 @@ import { projectsView } from './views/projects.js';
 import { settingsView } from './views/settings.js';
 import { welcomeView } from './views/welcome.js';
 
-// The address after # picks the screen: #inbox (home), #projects, #project-<id> or #settings.
+// The address after # picks the screen: #inbox (home), #projects, #project-<id> or #settings
+// (#settings-accounts and the like open Settings on one of its tabs).
 let shown = null; // the address last drawn; null until the first screen
 async function route() {
   const my = nav.begin();
@@ -46,11 +47,11 @@ async function route() {
   scrollPage(0);
   // Each screen sets its own layout as it draws, so the screen being left keeps its shape until then.
   // The floating tab bar belongs to the two home screens, which draw it themselves.
-  if (hash.startsWith('project-') || hash === 'settings') drawTabs(null);
+  if (hash.startsWith('project-') || hash.startsWith('settings')) drawTabs(null);
   refreshSidebar();
   try {
     if (hash.startsWith('project-')) await projectView(hash.slice('project-'.length), my);
-    else if (hash === 'settings') await settingsView(my);
+    else if (hash.startsWith('settings')) await settingsView(my, hash.split('-')[1] ?? null);
     else if (hash === 'projects') await projectsView(my);
     else await inboxView(my);
   } catch (err) {

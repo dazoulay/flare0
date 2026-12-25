@@ -35,7 +35,7 @@ export function statusChip(project) {
   if (project.busy) return h('span', { class: 'chip work' }, project.phase === 'plan' ? 'Thinking…' : 'Working…');
   if (project.phase === 'plan') return h('span', { class: 'chip work' }, 'Planning');
   // Where the app is: only on this machine, on the internet, or on the internet but behind the code.
-  if (!project.url) return h('span', { class: 'chip' }, 'Local only');
+  if (!project.url) return h('span', { class: 'chip' }, project.imported ? 'Not live here' : 'Local only');
   return project.undeployed ? h('span', { class: 'chip work' }, 'Live · changes pending') : h('span', { class: 'chip ok' }, 'Live');
 }
 

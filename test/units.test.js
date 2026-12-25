@@ -247,6 +247,12 @@ test('claude resumes the project thread and starts fresh if the thread is gone',
   await runClaude({ exec: resumed.exec, cwd: '/p', prompt: 'x', sessionId: 's-1' });
   assert.equal(resumed.calls[0].args.at(-2), '--resume');
   assert.equal(resumed.calls[0].args.at(-1), 's-1');
+  // Whoever is signed in to Claude now may carry it on, since it may have been begun by someone else.
+  assert.ok(resumed.calls[0].args.includes('--allow-account-switch'));
+  // A Claude Code from before that could be said is asked again without it, and keeps the thread.
+  const older = claudeExec([{ code: 1, stdout: '', stderr: "error: unknown option '--allow-account-switch'" }, success({ session_id: 's-1' })]);
+  assert.equal((await runClaude({ exec: older.exec, cwd: '/p', prompt: 'x', sessionId: 's-1' })).sessionId, 's-1');
+  assert.deepEqual([older.calls[1].args.includes('--allow-account-switch'), older.calls[1].args.at(-1)], [false, 's-1']);
 
   const lost = claudeExec([{ code: 1, stdout: '', stderr: 'No conversation found' }, success({ session_id: 's-2' })]);
   const out = await runClaude({ exec: lost.exec, cwd: '/p', prompt: 'x', sessionId: 's-1' });

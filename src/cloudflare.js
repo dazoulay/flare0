@@ -130,6 +130,25 @@ export class Cloudflare {
     return this.#deleteIgnoringMissing(`${this.#account}/d1/database/${encodeURIComponent(id)}`);
   }
 
+  // Whether something an app is bound to is on this account: true, false, or null when Cloudflare
+  // would not say (a sign-in that may not look).
+  async #has(path) {
+    try {
+      await this.request('GET', path);
+      return true;
+    } catch (err) {
+      return err.status === 404 || err.status === 400 ? false : null;
+    }
+  }
+
+  hasKv(id) {
+    return this.#has(`${this.#account}/storage/kv/namespaces/${encodeURIComponent(id)}`);
+  }
+
+  hasD1(id) {
+    return this.#has(`${this.#account}/d1/database/${encodeURIComponent(id)}`);
+  }
+
   // Names of the domains on this account, which a deployed app can be given an address under.
   async zones() {
     const zones = await this.request('GET', `/zones?account.id=${encodeURIComponent(this.accountId)}&per_page=50`);

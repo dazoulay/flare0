@@ -68,7 +68,7 @@ export async function inboxView(my) {
   });
 
   // Says which accounts are still to be connected; empty and out of the way when none are.
-  const banner = h('a', { class: 'banner', href: '#settings', hidden: true });
+  const banner = h('a', { class: 'banner', href: '#settings-accounts', hidden: true });
   const drawBanner = (settings) => {
     const missing = settings ? [!settings.github.configured && 'GitHub', !settings.cloudflare.configured && 'Cloudflare'].filter(Boolean) : [];
     banner.hidden = !missing.length;

@@ -68,7 +68,8 @@ To see flare0 before signing in to anything, press **Look around first** on the 
 - **Preview.** The app runs on your Mac beside the chat, at phone, tablet or full width. If it reports an error, one button hands it to Claude to fix.
 - **Save and rewind.** Every change is saved and pushed to GitHub. Under each reply you can see what changed, or put the code back to that point.
 - **Go live.** One button deploys the app. From then on every change is deployed, and you can give it an address on your own domain.
-- **Phone access.** A switch in Settings shows a code to scan. Choose between a temporary address and a permanent one on your own domain.
+- **Phone access.** A switch under **Remote access** in Settings shows a code to scan. Choose between a temporary address and a permanent one on your own domain.
+- **Move projects.** Export your projects to one file and import them in flare0 on another Mac, with their conversations. See [Move projects to another Mac](#move-projects-to-another-mac).
 - **Good engineering, built in.** flare0 carries [Matt Pocock's skills](https://github.com/mattpocock/skills) and sets every new project up for them, with nothing to answer. Claude keeps a glossary and a record of the decisions that matter, shapes the code into modules that are easy to change, and follows a method when something is broken.
 - **Architecture, security and costs.** A diagram read from the code, a review by Claude of what would make the app easier to change (it asks before changing anything), a set of automatic checks, and the last 30 days of use with an estimate of what it costs.
 - **A good Mac citizen.** Lives in the menu bar when its window is closed, opens when your Mac starts, keeps your projects in a folder you choose, keeps pasted keys in the Keychain, and updates itself.
@@ -87,11 +88,20 @@ To see flare0 before signing in to anything, press **Look around first** on the 
 
 ## Use it from your phone
 
-Open **Settings** and switch on **Phone access**. Point your phone's camera at the code and tap the link it shows. A code lets one phone in and stops working after ten minutes; after that the phone stays signed in, and there is a password for typing the address by hand.
+Open **Settings**, choose **Remote access** and switch on **Phone access**. Point your phone's camera at the code and tap the link it shows. A code lets one phone in and stops working after ten minutes; after that the phone stays signed in, and there is a password for typing the address by hand.
 
 Under **Address** on the same card you choose between two kinds. A **temporary address** needs no setup and changes each time flare0 starts. A **permanent address** is a name on a domain in your Cloudflare account, like `flare0.yourname.com`, and never changes. A permanent address made a moment ago can take a few minutes to reach every phone: if yours says the site cannot be reached, wait a little and try again. On a permanent address, your phone also offers to put flare0 on its Home Screen and shows the steps, so it opens like any app.
 
 Your Mac does the work, so it has to be on. While the Mac is plugged in, flare0 keeps it awake, unless you switch that off in Settings. Closing the lid still puts it to sleep.
+
+
+## Move projects to another Mac
+
+Settings is in five tabs: **General**, **Accounts**, **Remote access**, **Notifications** and **Projects**. Under **Projects**, **Export projects…** writes one file holding, for each project you tick, its conversations, what Claude remembers of it and the files attached in its chats. The file holds no password, token or key. It does hold what was said, so give it only to the person it is for.
+
+On the other Mac, **Import projects…** opens that file and asks whose repositories on GitHub the code is in: you, or an organisation you belong to. The code itself is not in the file. It is fetched from a repository of the same name, so copy or transfer the repositories on GitHub first. Import a file only from someone you trust, since Claude carries on from the conversations in it.
+
+An imported project is **not live here** until you say so. Nothing is deployed and nothing is pushed by importing. Open the project, look under **Hosting**, and flare0 lists what has to be in place on your Cloudflare account first: a key-value store or database the app expects, by the id it has on your account, and an address on a domain that is yours. Then press **Go live here**.
 
 ## How it works
 

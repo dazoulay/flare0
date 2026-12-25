@@ -7,7 +7,8 @@ import { describeSteps } from './claude.js';
 // directory it was run in. Reading it back is how turns taken in a live session reach flare0.
 export const defaultTranscriptsRoot = () => join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'projects');
 
-const folderName = (dir) => dir.replace(/[^a-zA-Z0-9]/g, '-');
+// The name of the folder Claude Code files a directory's conversations under.
+export const folderName = (dir) => dir.replace(/[^a-zA-Z0-9]/g, '-');
 
 async function newestTranscript(root, cwd) {
   const candidates = new Set([cwd, await realpath(cwd).catch(() => cwd)]);

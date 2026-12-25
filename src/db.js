@@ -106,7 +106,13 @@ const MIGRATIONS = [
   // Where a project's files are. Projects from before the folder could be chosen have none, and
   // stay where they always were.
   (db) => db.exec('ALTER TABLE projects ADD COLUMN dir TEXT'),
+  // Set on a project brought in from another flare0, until it has gone live from this one: where
+  // it was live before, so that going live here is asked about and not done blindly.
+  (db) => db.exec('ALTER TABLE projects ADD COLUMN imported TEXT'),
 ];
+
+// How many changes of shape a database made by this flare0 has been through.
+export const SCHEMA_VERSION = MIGRATIONS.length;
 
 function migrate(db) {
   const version = db.prepare('PRAGMA user_version').get().user_version;
@@ -125,7 +131,7 @@ function migrate(db) {
 }
 
 const PROJECT_COLUMNS = new Set([
-  'name', 'model', 'effort', 'status', 'error', 'repo_full_name', 'repo_url', 'clone_url', 'url', 'claude_session_id', 'last_worked_at', 'phase', 'dev', 'head_commit', 'pushed_commit', 'deployed_commit', 'domain', 'conversation_id',
+  'name', 'model', 'effort', 'status', 'error', 'repo_full_name', 'repo_url', 'clone_url', 'url', 'claude_session_id', 'last_worked_at', 'phase', 'dev', 'head_commit', 'pushed_commit', 'deployed_commit', 'domain', 'conversation_id', 'imported',
 ]);
 
 const now = () => new Date().toISOString();
@@ -163,6 +169,43 @@ export class Store {
       .run(id, name, slug, at, at, phase, wantsD1 ? 1 : 0, model, effort, dev ? 1 : 0, dir);
     this.startConversation(id);
     return this.getProject(id);
+  }
+
+  // A project arriving from another flare0, with its conversations and everything said in them, all
+  // or nothing. Ids are kept where they are free here and made anew where they are not. It arrives
+  // ready to work on and not live: nothing of it is on this Cloudflare account yet.
+  importProject({ project, conversations, runs }) {
+    const taken = (table, id) => !id || !!this.db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(id);
+    const fresh = (table, id) => (taken(table, id) ? randomUUID() : id);
+    this.db.exec('BEGIN');
+    try {
+      const id = fresh('projects', project.id);
+      this.db
+        .prepare(
+          `INSERT INTO projects (id, name, slug, status, repo_full_name, repo_url, clone_url, claude_session_id, created_at, last_worked_at, phase, wants_d1, model, effort, dev, head_commit, pushed_commit, domain, dir, imported)
+           VALUES (?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+        )
+        .run(id, project.name, project.slug, project.repo_full_name, project.repo_url, project.clone_url, project.claude_session_id ?? null, project.created_at, project.last_worked_at, project.phase, project.wants_d1 ? 1 : 0, project.model ?? null, project.effort ?? null, project.head_commit ?? null, project.pushed_commit ?? null, project.domain ?? null, project.dir, project.imported);
+      const talks = new Map();
+      for (const talk of conversations) {
+        const talkId = fresh('conversations', talk.id);
+        talks.set(talk.id, talkId);
+        this.db
+          .prepare('INSERT INTO conversations (id, project_id, claude_session_id, created_at, model_name, context_used, context_window) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(talkId, id, talk.claude_session_id ?? null, talk.created_at, talk.model_name ?? null, talk.context_used ?? null, talk.context_window ?? null);
+      }
+      for (const run of runs) {
+        this.db
+          .prepare('INSERT INTO runs (id, project_id, conversation_id, kind, prompt, status, output, activity, started_at, finished_at, commit_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(fresh('runs', run.id), id, talks.get(run.conversation_id) ?? null, run.kind, run.prompt ?? null, run.status, run.output ?? null, run.activity ?? null, run.started_at, run.finished_at ?? null, run.commit_id ?? null);
+      }
+      this.db.prepare('UPDATE projects SET conversation_id = ? WHERE id = ?').run(talks.get(project.conversation_id) ?? [...talks.values()].at(-1), id);
+      this.db.exec('COMMIT');
+      return this.getProject(id);
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
   }
 
   getProject(id) {

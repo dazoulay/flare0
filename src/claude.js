@@ -183,7 +183,11 @@ function usageOf(message) {
 export async function runClaude({ exec, cwd, prompt, sessionId = null, apiKey = null, mode = 'build', model = null, effort = null, skills = null, onStep = null, onStart = null, onUsage = null, talk = null, signal = null, timeoutMs = 15 * 60_000 }) {
   const base = args(mode, model, skills, effort);
   const extras = [];
-  const attempt = async (resume) => {
+  // A conversation is resumed whoever is signed in now: one brought in from another flare0 was
+  // begun under someone else's Claude account, and so was one from before the owner changed how
+  // Claude is paid for. Claude Code would otherwise turn it away. `switching` is false for a
+  // Claude Code too old to know the option.
+  const attempt = async (resume, switching = true) => {
     let result;
     let pending = '';
     let stdin = null;
@@ -229,7 +233,7 @@ export async function runClaude({ exec, cwd, prompt, sessionId = null, apiKey = 
       return true;
     });
     try {
-      result = await exec('claude', resume ? [...base, '--resume', resume] : base, {
+      result = await exec('claude', resume ? [...base, ...(switching ? ['--allow-account-switch'] : []), '--resume', resume] : base, {
         cwd,
         input: said(prompt) + extras.map(said).join(''),
         timeoutMs,
@@ -256,6 +260,13 @@ export async function runClaude({ exec, cwd, prompt, sessionId = null, apiKey = 
     return await attempt(sessionId);
   } catch (err) {
     if (err.fatal) throw err;
+    if (/unknown option/i.test(err.message)) {
+      try {
+        return await attempt(sessionId, false);
+      } catch (again) {
+        if (again.fatal) throw again;
+      }
+    }
     return attempt(null);
   }
 }

@@ -416,6 +416,13 @@ export async function projectView(id, my) {
       await loadPanel();
     },
     redeploy: async () => (await run('POST', '/deploy')) && showTab('chat'),
+    // For a project brought in from another flare0: going live here, once what it needs is in place.
+    goLiveHere: async () => (await run('POST', '/deploy', { arrived: true })) && showTab('chat'),
+    relink: async (from, to) => {
+      await api('PUT', `/projects/${id}/arrival`, { from, to });
+      await refresh();
+      await loadPanel();
+    },
     // Going back to a saved version shows in the conversation, where its progress can be followed.
     revert: async (version) => (await run('POST', '/versions', { version })) && showTab('chat'),
   };
@@ -703,7 +710,7 @@ export async function projectView(id, my) {
           statusChip(project),
         ),
         project.status === 'error' ? [h('p', { class: 'error', role: 'alert' }, project.error), h('button', { class: 'danger', type: 'button', onclick: () => deleteSheet(project, goHome) }, 'Delete project')] : [],
-        waiting.map((text) => h('a', { class: 'waiting', href: '#settings' }, text, h('span', { 'aria-hidden': 'true' }, '›'))),
+        waiting.map((text) => h('a', { class: 'waiting', href: '#settings-accounts' }, text, h('span', { 'aria-hidden': 'true' }, '›'))),
       );
     }
     // Build comes first. Inside it you work one of two ways: the regular chat, or the live terminal.

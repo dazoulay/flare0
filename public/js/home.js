@@ -3,6 +3,7 @@
 
 import { glyph, h } from './dom.js';
 import { pref } from './format.js';
+import { versionTag } from './session.js';
 import { createSheet } from './sheets.js';
 
 // What was last loaded, kept so a screen can draw at once on the way back to it and catch up after.
@@ -87,7 +88,7 @@ export const heroBar = () =>
   h(
     'div',
     { class: 'hero-bar' },
-    h('a', { class: 'brand', href: '#inbox', 'aria-label': 'flare0, home' }, h('img', { src: '/icon.svg', alt: '' }), 'flare0'),
+    h('a', { class: 'brand', href: '#inbox', 'aria-label': 'flare0, home' }, h('img', { src: '/icon.svg', alt: '' }), 'flare0', versionTag()),
     h('div', { class: 'pillbar' }, h('button', { type: 'button', 'aria-label': 'New project', title: 'New project', onclick: createSheet }, glyph('plus')), h('a', { href: '#settings', 'aria-label': 'Settings', title: 'Settings' }, glyph('gear'))),
   );
 

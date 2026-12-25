@@ -10,3 +10,13 @@ export const session = {
     return this.info;
   },
 };
+
+// Which flare0 this is, small, to sit beside its name.
+export function versionTag() {
+  const version = session.info?.version;
+  if (!version) return null;
+  const tag = document.createElement('small');
+  tag.className = 'release';
+  tag.textContent = `v${version}`;
+  return tag;
+}

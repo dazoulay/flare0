@@ -240,6 +240,8 @@ test('the Mac app says its version and looks for a newer one when asked, on the 
   };
   const { server, call } = await serve({ version: '1.2.3', updates: () => asked.push('look') });
   assert.deepEqual((await call('GET', '/api/app')).data, { version: '1.2.3', updates: true });
+  // The same number sits beside flare0's name on every screen, for whoever is signed in.
+  assert.equal((await call('GET', '/api/session')).data.version, '1.2.3');
   assert.deepEqual((await call('POST', '/api/app/update')).data, { asked: true });
   assert.deepEqual(asked, ['look']);
 
@@ -476,7 +478,10 @@ test('look around starts a pretend flare0 that knows the way back, and stops wit
   assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
   assert.deepEqual(await look.start(), { url });
   const session = await (await fetch(`${url}api/session`)).json();
-  assert.deepEqual(session, { authRequired: false, authenticated: true, username: false, lookAround: 'http://127.0.0.1:8789/' });
+  // It says which flare0 it is, as the real one does, for the small number beside the name.
+  const { version: said, ...rest } = session;
+  assert.match(said, /^\d+\.\d+\.\d+/);
+  assert.deepEqual(rest, { authRequired: false, authenticated: true, username: false, lookAround: 'http://127.0.0.1:8789/' });
   // It is the demo: accounts are already connected, and a project can be made at once.
   const settings = await (await fetch(`${url}api/settings`)).json();
   assert.deepEqual([settings.cloudflare.configured, settings.github.configured], [true, true]);

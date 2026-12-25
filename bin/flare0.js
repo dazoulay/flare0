@@ -1,7 +1,7 @@
 #!/usr/bin/env -S node --disable-warning=ExperimentalWarning
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
-import { homedir, networkInterfaces, tmpdir } from 'node:os';
+import { networkInterfaces, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Autostart } from '../src/autostart.js';
@@ -10,7 +10,8 @@ import { doctor } from '../src/doctor.js';
 import { LookAround } from '../src/lookaround.js';
 import { createRuntime } from '../src/runtime.js';
 import { createApp } from '../src/server.js';
-import { addressIsPublic } from '../src/util.js';
+import { transferCommand } from '../src/transfer.js';
+import { addressIsPublic, defaultDataDir } from '../src/util.js';
 
 const command = process.argv[2];
 if (command === 'doctor') {
@@ -19,10 +20,15 @@ if (command === 'doctor') {
   console.log(lines.join('\n'));
   process.exit(ok ? 0 : 1);
 }
+const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+// Projects written to a file, or brought in from one made by another flare0.
+if (command === 'export' || command === 'import') process.exit(await transferCommand(command, process.argv.slice(3), { version }));
 if (command && !['--demo'].includes(command)) {
   console.log(`Usage:
   flare0           Start flare0 (http://localhost:8788)
   flare0 doctor    Check this machine has what flare0 needs
+  flare0 export    Write your projects to a file, to move them to another flare0
+  flare0 import    Bring in the projects in such a file (see "flare0 import --help")
   flare0 --demo    Start with Cloudflare, GitHub and Claude simulated
 
 Settings are environment variables; see the README.`);
@@ -88,7 +94,7 @@ if (demo) {
   delete process.env.FLARE0_WRANGLER;
   dataDir = mkdtempSync(join(tmpdir(), 'flare0-demo-'));
   const fakes = createFakes(dataDir, { delayMs: 1500, fresh: shell, serve: true });
-  runtime = createRuntime({ dataDir, fetch: fakes.fetch, exec: fakes.exec, launch: fakes.launch, repoPrefix, app: shell, appProgram: shell ? 'flare0-app' : null, home: dataDir, phoneConfirm: async () => true });
+  runtime = createRuntime({ dataDir, fetch: fakes.fetch, exec: fakes.exec, launch: fakes.launch, repoPrefix, app: shell, appProgram: shell ? 'flare0-app' : null, home: dataDir, phoneConfirm: async () => true, version });
   // The pretend Mac app starts with nothing connected, so its welcome has something to do.
   if (!shell) {
     await runtime.settings.saveCloudflare({ token: 'demo-token' });
@@ -96,11 +102,8 @@ if (demo) {
   }
   console.log(`Demo mode: Cloudflare, GitHub and Claude are simulated. Data in ${dataDir}`);
 } else {
-  // An install from before the rename keeps its data where it is: moving project folders would
-  // cut their Claude conversations loose, since Claude Code files those by folder.
-  const before = join(homedir(), '.appflare');
-  dataDir = process.env.FLARE0_DATA_DIR ?? (existsSync(before) && !existsSync(join(homedir(), '.flare0')) ? before : join(homedir(), '.flare0'));
-  runtime = createRuntime({ dataDir, previewHost, sharePreviews: tunnel, liveSessions, repoPrefix, appDomains, app: shell, appProgram: (shell && process.env.FLARE0_APP) || null, skills: skillsDir, keychain: (shell && process.env.FLARE0_KEYCHAIN) || null, front: () => console.log(FRONT) });
+  dataDir = defaultDataDir();
+  runtime = createRuntime({ dataDir, previewHost, sharePreviews: tunnel, liveSessions, repoPrefix, appDomains, app: shell, appProgram: (shell && process.env.FLARE0_APP) || null, skills: skillsDir, keychain: (shell && process.env.FLARE0_KEYCHAIN) || null, front: () => console.log(FRONT), version });
   await runtime.secrets.load();
 }
 
@@ -110,7 +113,6 @@ const shown = loopback ? 'localhost' : (Object.values(networkInterfaces()).flat(
 const autostart = demo || shell ? null : new Autostart({ dataDir, script: fileURLToPath(import.meta.url) });
 // "Look around" on the Mac app's first welcome screen: a demo beside this flare0, which leads back here.
 const lookAround = shell && !demo ? new LookAround({ script: fileURLToPath(import.meta.url), back: () => `http://127.0.0.1:${port}/` }) : null;
-const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 // Only a released Mac app can update itself; it says so when it starts this program.
 const updates = shell && (demo || process.env.FLARE0_UPDATES === '1') ? () => console.log(UPDATES) : null;
 const server = createApp({ ...runtime, updates, version, autostart: runtime.autostart ?? autostart, password, username, openNetwork, openTunnel, publicDir, lookAround, back: (demo && process.env.FLARE0_BACK) || null });

@@ -9,9 +9,14 @@ import { EFFORTS, MODELS } from '../sheets.js';
 import { loadMachine, machineCard } from './machine.js';
 import { phoneCard } from './phone.js';
 import { termsSheet } from '../terms.js';
+import { moveCard } from './transfer.js';
 import { signInAgain } from './welcome.js';
 
-export async function settingsView(my) {
+// The tab last looked at, kept while the page is open.
+let lastTab = null;
+
+// `wanted` is the tab named in the address, as in #settings-accounts.
+export async function settingsView(my, wanted = null) {
   // The heading shows at once; the connections follow when they have loaded.
   view.classList.remove('split', 'home');
   setTitle('Settings');
@@ -202,60 +207,90 @@ export async function settingsView(my) {
     })
     .catch(() => {});
 
-  view.classList.remove('split', 'home');
-  view.replaceChildren(
-    backHeader('Settings'),
+  // Offered only on the Mac itself, where the file of projects is.
+  const moving = h('div', { class: 'stack', hidden: true });
+  api('GET', '/transfer')
+    .then((status) => {
+      if (!nav.isCurrent(my)) return;
+      moving.replaceChildren(moveCard(status, my));
+      moving.hidden = false;
+    })
+    .catch(() => {});
+
+  const appearance = h(
+    'section',
+    { class: 'card stack' },
+    h('div', { class: 'row' }, h('h2', {}, 'Appearance'), h('span', { class: 'muted' }, theme === 'auto' ? 'Follows this device' : `Always ${theme}`)),
     h(
       'div',
-      { class: 'progress', role: 'img', 'aria-label': `${done} of 3 connected` },
-      [0, 1, 2].map((i) => h('span', { class: i < done ? 'on' : '' })),
-    ),
-    h('p', { class: 'muted' }, done === 3 ? 'Everything is connected. You can build.' : `${done} of 3 connected. Finish the rest to start building.`),
-    card(
-      'cloud',
-      'Cloudflare',
-      cloudflare.configured,
-      cloudflare.configured ? `${cloudflare.accountName || cloudflare.accountId}${app ? '' : ` · ${cloudflare.source === 'wrangler' ? 'Wrangler sign-in' : 'API token'}`}` : 'Where your apps run',
-      cloudflare.configured ? more('Change sign-in', cloudflareSetup) : cloudflareSetup,
-    ),
-    card(
-      'branch',
-      'GitHub',
-      github.configured,
-      github.configured ? `${github.login}${app ? '' : ` · ${github.source === 'cli' ? 'GitHub CLI sign-in' : 'access token'}`}` : 'A private copy of the code of every app',
-      github.configured ? more('Change sign-in', githubSetup) : githubSetup,
-    ),
-    app ? phoneCard(my) : null,
-    homeScreen,
-    notices,
-    startup,
-    h(
-      'section',
-      { class: 'card stack' },
-      h('div', { class: 'row' }, h('h2', {}, 'Appearance'), h('span', { class: 'muted' }, theme === 'auto' ? 'Follows this device' : `Always ${theme}`)),
-      h(
-        'div',
-        { class: 'segmented wide', role: 'group', 'aria-label': 'Appearance' },
-        [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']].map(([value, label]) =>
-          h('button', { type: 'button', 'aria-pressed': String(theme === value), onclick: () => (pref.set('theme', value), window.applyTheme(value), nav.route()) }, label),
-        ),
+      { class: 'segmented wide', role: 'group', 'aria-label': 'Appearance' },
+      [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']].map(([value, label]) =>
+        h('button', { type: 'button', 'aria-pressed': String(theme === value), onclick: () => (pref.set('theme', value), window.applyTheme(value), nav.route()) }, label),
       ),
     ),
-    card('spark', 'Claude', claudeReady, ai.mode === 'subscription' ? 'Claude subscription' : 'Anthropic API key', claudeForm),
-    newProjects,
-    about?.version
-      ? h(
-          'section',
-          { class: 'card stack' },
-          h('div', { class: 'row' }, h('h2', {}, 'Updates'), h('span', { class: 'muted' }, `flare0 ${about.version}`)),
-          about.updates
-            ? [
-                h('p', { class: 'muted' }, 'flare0 looks for a newer version by itself about once a day, and asks before installing it. You can also look now.'),
-                h('button', { type: 'button', onclick: () => api('POST', '/app/update').then(() => toast('Looking for a newer flare0…'), (err) => toast(err.message)) }, 'Check for updates'),
-              ]
-            : h('p', { class: 'muted' }, 'This copy was built on this Mac, so it does not update itself.'),
-        )
-      : null,
-    h('p', { class: 'muted center' }, h('button', { class: 'linkish', type: 'button', onclick: termsSheet }, 'Terms of use')),
   );
+  const updates = about?.version
+    ? h(
+        'section',
+        { class: 'card stack' },
+        h('div', { class: 'row' }, h('h2', {}, 'Updates'), h('span', { class: 'muted' }, `flare0 ${about.version}`)),
+        about.updates
+          ? [
+              h('p', { class: 'muted' }, 'flare0 looks for a newer version by itself about once a day, and asks before installing it. You can also look now.'),
+              h('button', { type: 'button', onclick: () => api('POST', '/app/update').then(() => toast('Looking for a newer flare0…'), (err) => toast(err.message)) }, 'Check for updates'),
+            ]
+          : h('p', { class: 'muted' }, 'This copy was built on this Mac, so it does not update itself.'),
+      )
+    : null;
+
+  // Settings in tabs, each holding what belongs together. One with nothing to show here (remote
+  // access outside the Mac app's own window) is left out.
+  const tabs = [
+    ['general', 'General', [appearance, startup, app ? null : homeScreen, updates, h('p', { class: 'muted center' }, h('button', { class: 'linkish', type: 'button', onclick: termsSheet }, 'Terms of use'))]],
+    [
+      'accounts',
+      'Accounts',
+      [
+        h(
+          'div',
+          { class: 'progress', role: 'img', 'aria-label': `${done} of 3 connected` },
+          [0, 1, 2].map((i) => h('span', { class: i < done ? 'on' : '' })),
+        ),
+        h('p', { class: 'muted' }, done === 3 ? 'Everything is connected. You can build.' : `${done} of 3 connected. Finish the rest to start building.`),
+        card(
+          'cloud',
+          'Cloudflare',
+          cloudflare.configured,
+          cloudflare.configured ? `${cloudflare.accountName || cloudflare.accountId}${app ? '' : ` · ${cloudflare.source === 'wrangler' ? 'Wrangler sign-in' : 'API token'}`}` : 'Where your apps run',
+          cloudflare.configured ? more('Change sign-in', cloudflareSetup) : cloudflareSetup,
+        ),
+        card(
+          'branch',
+          'GitHub',
+          github.configured,
+          github.configured ? `${github.login}${app ? '' : ` · ${github.source === 'cli' ? 'GitHub CLI sign-in' : 'access token'}`}` : 'A private copy of the code of every app',
+          github.configured ? more('Change sign-in', githubSetup) : githubSetup,
+        ),
+        card('spark', 'Claude', claudeReady, ai.mode === 'subscription' ? 'Claude subscription' : 'Anthropic API key', claudeForm),
+      ],
+    ],
+    app ? ['remote', 'Remote access', [phoneCard(my), homeScreen]] : null,
+    ['notifications', 'Notifications', [notices]],
+    ['projects', 'Projects', [newProjects, moving]],
+  ].filter(Boolean);
+  // Opened on the tab the address names, else the one last looked at, else on Accounts while
+  // something there is still to connect.
+  let tab = [wanted, lastTab, done < 3 ? 'accounts' : 'general'].find((name) => tabs.some(([key]) => key === name));
+  const bar = h('div', { class: 'segmented tabs wide', role: 'group', 'aria-label': 'Settings' });
+  const panel = h('div', { class: 'stack' });
+  const show = (name) => {
+    tab = lastTab = name;
+    // The address follows the tab, so opening it again or reloading comes back to the same one.
+    history.replaceState(null, '', `#settings-${name}`);
+    bar.replaceChildren(...tabs.map(([key, label]) => h('button', { type: 'button', 'aria-pressed': String(key === tab), onclick: () => key === tab || show(key) }, label)));
+    panel.replaceChildren(...tabs.find(([key]) => key === tab)[2].flat().filter(Boolean));
+  };
+  view.classList.remove('split', 'home');
+  view.replaceChildren(backHeader('Settings'), bar, panel);
+  show(tab);
 }

@@ -1,4 +1,7 @@
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 
 export class HttpError extends Error {
   constructor(status, message) {
@@ -12,6 +15,14 @@ export class UpstreamError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+// The folder flare0 keeps its data in. An install from before the rename keeps its data where it
+// is: moving project folders would cut their Claude conversations loose, since Claude Code files
+// those by folder.
+export function defaultDataDir(env = process.env, home = homedir()) {
+  const before = join(home, '.appflare');
+  return env.FLARE0_DATA_DIR ?? (existsSync(before) && !existsSync(join(home, '.flare0')) ? before : join(home, '.flare0'));
 }
 
 export function slugify(name) {

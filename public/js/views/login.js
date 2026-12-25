@@ -2,6 +2,7 @@ import { api } from '../api.js';
 import { focusHeading, h, setTitle, submitting, view } from '../dom.js';
 import { drawTabs } from '../home.js';
 import { nav } from '../nav.js';
+import { session as known } from '../session.js';
 
 export async function loginView() {
   nav.begin();
@@ -22,6 +23,8 @@ export async function loginView() {
     'submit',
     submitting(form, error, async ({ username, password }) => {
       await api('POST', '/login', { username, password });
+      // Asked again now that it will say more: what this flare0 is, to someone signed in.
+      known.info = null;
       nav.route();
     }),
   );

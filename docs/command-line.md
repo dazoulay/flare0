@@ -34,6 +34,23 @@ HOST=0.0.0.0 FLARE0_PASSWORD='something long' npm start
 
 Then open `http://<this computer's address>:8788` on the phone. Local previews listen on the same network and have no password.
 
+
+## Move projects to another flare0
+
+Two commands do what **Export projects…** and **Import projects…** do under **Projects** in the Mac app's Settings. Both work while flare0 is not running.
+
+```sh
+npm start -- export --out ~/Desktop/mine.flare0projects
+npm start -- import ~/Desktop/mine.flare0projects --list
+npm start -- import ~/Desktop/mine.flare0projects --owner their-name
+```
+
+- `export` writes one file with each project's record, conversations, Claude Code's own history of them, Claude's memory notes and the files attached in chats. It leaves out every setting: no token, password, push key or sign-in secret is in the file. `--only a,b` takes just those projects, by the name of their folder. `--from <folder>` reads another data folder instead, such as the `~/.appflare` of an older install; that folder is read through a copy and is never written to.
+- `import --list` shows what a file holds. `import --owner <name>` brings the projects in: the code of each is cloned from `github.com/<name>/<repository>`, with the GitHub sign-in this flare0 has, so the repositories have to be there first. `--only a,b` takes some of them. `--into <folder>` names the data folder to bring them into, when it is not the usual one.
+- `--map theirs=ours,…` notes which key-value store or database id on your Cloudflare account stands in for one on the account the projects came from. It is offered, filled in, when you take a project live.
+
+Nothing is deployed or pushed by importing. Each project arrives as **not live here**, and goes live from its **Hosting** tab once the stores and the address it asks for are on your Cloudflare account.
+
 ## Terminal
 
 Build has two modes, Chat (the default) and Terminal. Terminal opens the full interactive Claude Code interface on the project's own conversation, running in `tmux` and drawn at your screen's width. When the session ends, what was said in it joins the Chat thread and its changes are saved. It also shows the command to continue the same conversation from a terminal on the computer. Needs `tmux`. The Mac app does not have this mode.

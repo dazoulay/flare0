@@ -4,6 +4,7 @@
 import { glyph, h, swap } from './dom.js';
 import { ago, pref } from './format.js';
 import { avatar, seenFor, stateOf } from './home.js';
+import { session, versionTag } from './session.js';
 import { createSheet } from './sheets.js';
 
 const side = document.getElementById('side');
@@ -74,7 +75,7 @@ function draw(projects) {
     h(
       'div',
       { class: 'top' },
-      h('a', { class: 'brand', href: '#inbox' }, h('img', { src: '/icon.svg', alt: '' }), 'flare0'),
+      h('a', { class: 'brand', href: '#inbox' }, h('img', { src: '/icon.svg', alt: '' }), 'flare0', versionTag()),
       here && h('button', { class: 'toggle', type: 'button', 'aria-expanded': String(!collapsed()), 'aria-label': collapsed() ? 'Show the panel' : 'Hide the panel', title: collapsed() ? 'Show the panel' : 'Hide the panel', onclick: toggle }, collapsed() ? '☰' : '«'),
     ),
     h('button', { class: 'primary', type: 'button', onclick: createSheet }, 'New project'),
@@ -85,7 +86,7 @@ function draw(projects) {
       choose('side-view', 'projects', showing, 'Projects'),
     ),
     list,
-    h('a', { class: `pick${page === 'settings' ? ' current' : ''}`, href: '#settings', 'aria-current': page === 'settings' ? 'page' : null }, glyph('gear'), h('span', { class: 'grow' }, 'Settings')),
+    h('a', { class: `pick${page.startsWith('settings') ? ' current' : ''}`, href: '#settings', 'aria-current': page.startsWith('settings') ? 'page' : null }, glyph('gear'), h('span', { class: 'grow' }, 'Settings')),
   );
 }
 

@@ -63,13 +63,30 @@ export async function addRemote(exec, dir, url) {
   await git(exec, dir, ['remote', 'add', 'origin', url]);
 }
 
+// Passed through the environment so the token never lands in .git/config or the process list.
+const signedIn = (token) => ({
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_CONFIG_COUNT: '1',
+  GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader',
+  GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`,
+});
+
 export async function push(exec, dir, token) {
-  const basic = Buffer.from(`x-access-token:${token}`).toString('base64');
-  // Passed through the environment so the token never lands in .git/config or the process list.
-  await git(exec, dir, ['push', '-u', 'origin', 'main'], {
-    GIT_TERMINAL_PROMPT: '0',
-    GIT_CONFIG_COUNT: '1',
-    GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader',
-    GIT_CONFIG_VALUE_0: `Authorization: Basic ${basic}`,
-  });
+  await git(exec, dir, ['push', '-u', 'origin', 'main'], signedIn(token));
+}
+
+// Fetches a repository, with all of its history, into a folder that does not exist yet.
+export async function clone(exec, url, dir, token) {
+  const result = await exec('git', ['clone', '--quiet', '--', url, dir], { env: signedIn(token), timeoutMs: 30 * 60_000 });
+  if (result.code !== 0) throw new Error((result.stderr || result.stdout).trim() || 'git clone failed');
+}
+
+// The branch the working copy is on.
+export async function branch(exec, dir) {
+  return (await git(exec, dir, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
+}
+
+// Whether a commit is among the ones this copy has.
+export async function has(exec, dir, commit) {
+  return (await exec('git', ['cat-file', '-e', `${commit}^{commit}`], { cwd: dir })).code === 0;
 }

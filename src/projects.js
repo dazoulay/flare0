@@ -19,7 +19,7 @@ const FILLER = new Set('a an and app application are as at be build can could cr
 const shortName = (text) => slugify(text).split('-').filter(Boolean).slice(0, 3).join('-');
 
 const REWOUND_NOTE = '(The code was just rewound to an earlier point in this conversation, so files may differ from what you remember. Read them again before changing anything.)';
-const ATTACHMENTS = '.flare0-attachments';
+export const ATTACHMENTS = '.flare0-attachments';
 const MAX_FILES = 8;
 const MAX_QUEUED = 10;
 const MAX_ATTACHMENT_BYTES = 25_000_000;
@@ -37,6 +37,48 @@ export function withDomain(toml, domain) {
   const section = rest.search(/^\[/m);
   return section < 0 ? `${rest.replace(/\n*$/, '\n')}${line}` : `${rest.slice(0, section)}${line}${rest.slice(section)}`;
 }
+
+// The address wrangler.toml asks for in the line flare0 manages, or null.
+export function managedDomain(toml) {
+  const domain = toml.match(/^routes = \[\{ pattern = "([^"]+)", custom_domain = true \}\] # custom domain, managed by (?:flare0|Appflare)$/m)?.[1] ?? null;
+  return domain && DOMAIN.test(domain) ? domain : null;
+}
+
+// What wrangler.toml ties the app to on a Cloudflare account, beyond its own name: the stores it
+// is bound to, each known there by an id, and the addresses it asks to answer on.
+export function ties(toml) {
+  const found = { stores: [], addresses: [] };
+  let section = '';
+  let fields = {};
+  const close = () => {
+    if (section === '[[kv_namespaces]]' && fields.id) found.stores.push({ kind: 'kv', binding: fields.binding ?? '', id: fields.id });
+    if (section === '[[d1_databases]]' && fields.database_id) found.stores.push({ kind: 'd1', binding: fields.binding ?? '', id: fields.database_id });
+    fields = {};
+  };
+  for (const line of toml.split('\n')) {
+    const header = line.match(/^\s*(\[\[?[^\]]+\]\]?)\s*(#.*)?$/);
+    if (header) {
+      close();
+      section = header[1].replace(/\s+/g, '');
+      continue;
+    }
+    const pair = line.match(/^\s*([A-Za-z_]+)\s*=\s*"([^"]*)"/);
+    if (pair) fields[pair[1]] = pair[2];
+    // Addresses are settings of the app itself, above the first section.
+    if (!section && /^\s*routes?\s*=/.test(line)) {
+      for (const [, pattern] of line.replace(/#.*$/, '').matchAll(/"([^"]+)"/g)) {
+        const host = pattern.replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/^\*\.?/, '').toLowerCase();
+        if (DOMAIN.test(host) && !found.addresses.includes(host)) found.addresses.push(host);
+      }
+    }
+  }
+  close();
+  return found;
+}
+
+const NOT_LIVE_HERE = 'This project came from another flare0 and is not live here yet. Open Hosting to see what it needs, and go live from there.';
+const STORE_NAMES = { kv: 'key-value store', d1: 'database' };
+export const STORE_ID = /^[0-9a-f]{8}-?(?:[0-9a-f]{4}-?){3}[0-9a-f]{12}$/i;
 
 // Said when a new Cloudflare account has no workers.dev name and flare0 could not choose one.
 const NO_WORKERS_NAME = (accountId, why) =>
@@ -100,9 +142,11 @@ export class ProjectService {
   }
 
   #view(project) {
-    const { head_commit: head, pushed_commit: pushed, deployed_commit: deployed, ...rest } = project;
+    const { head_commit: head, pushed_commit: pushed, deployed_commit: deployed, imported, ...rest } = project;
     return {
       ...rest,
+      // Brought in from another flare0 and not yet live from this one.
+      imported: !!imported,
       busy: this.#busy.has(project.id),
       queued: (this.#queue.get(project.id) ?? []).map(({ id, shown }) => ({ id, prompt: shown })),
       preview: this.previews?.status(project.id) ?? null,
@@ -393,6 +437,8 @@ export class ProjectService {
     // A project is built and previewed on this machine, and goes on the internet only when its
     // owner asks for that: a change never deploys itself.
     if (this.store.getProject(id).dev && !asked) deploy = false;
+    // And one brought in from another flare0 not at all, until it has been let through from Hosting.
+    if (this.store.getProject(id).imported) deploy = false;
     const cloud = deploy && conn.cf ? await this.#attachCloud(this.store.getProject(id), conn) : false;
     await this.#push(this.store.getProject(id), conn);
     if (cloud) await this.#deploy(this.store.getProject(id), conn);
@@ -784,6 +830,7 @@ export class ProjectService {
   // Dev mode on: stop deploying (whatever is already live stays live). Off: go live now.
   setDev(id, on) {
     const project = this.#ready(id);
+    if (!on && project.imported) throw new HttpError(409, NOT_LIVE_HERE);
     if (!on) this.settings.cloudflare();
     this.store.updateProject(id, { dev: on ? 1 : 0 });
     if (!on && project.phase === 'build') this.#background(id, () => this.#sync(id, { deploy: true }));
@@ -856,10 +903,108 @@ export class ProjectService {
   }
 
   // Puts the code as it is now on the internet. The one way anything goes live.
-  deploy(id) {
-    if (this.#ready(id).phase !== 'build') throw new HttpError(409, 'There is nothing to deploy until the app has been built');
+  // A project brought in from another flare0 goes live only from Hosting, where what it is tied
+  // to has been looked at (`arrived`), and only once all of it is on this Cloudflare account.
+  deploy(id, { arrived = false } = {}) {
+    const project = this.#ready(id);
+    if (project.phase !== 'build') throw new HttpError(409, 'There is nothing to deploy until the app has been built');
     this.settings.cloudflare();
+    if (project.imported) return this.#goLiveHere(project, arrived);
     this.#background(id, () => this.#sync(id, { deploy: true, asked: true }));
+  }
+
+  async #goLiveHere(project, arrived) {
+    const { id } = project;
+    if (!arrived) throw new HttpError(409, NOT_LIVE_HERE);
+    const stuck = (await this.arrival(id)).checks.find((check) => check.state === 'stuck');
+    if (stuck) throw new HttpError(409, stuck.text);
+    const toml = await readFile(join(this.dir(project), 'wrangler.toml'), 'utf8').catch(() => '');
+    this.#ready(id);
+    // A Worker of this name, if one is there, is this app's: its owner has just said so. The
+    // same goes for the database it asked for, so that a second one is not made for it.
+    this.store.addResource(id, 'worker', project.slug, project.slug);
+    const database = project.wants_d1 ? this.#ties(toml).stores.find((store) => store.kind === 'd1') : null;
+    if (database) this.store.addResource(id, 'd1', database.id, project.slug);
+    this.store.updateProject(id, { imported: null });
+    this.#background(id, () => this.#sync(id, { deploy: true, asked: true }));
+  }
+
+  // What the app is tied to, leaving out a database that is still to be made for it.
+  #ties(toml) {
+    const found = ties(toml);
+    return { ...found, stores: found.stores.filter((store) => store.id !== D1_PLACEHOLDER) };
+  }
+
+  // What a project brought in from another flare0 is tied to, and whether each of those things is
+  // on the Cloudflare account this flare0 uses: { was, checks: [{ kind, state, text, … }] }, or
+  // null for a project that was made here or has gone live here since. A state is "ok", "stuck"
+  // (going live would fail or reach the wrong thing) or "unsure" (Cloudflare would not say).
+  async arrival(id) {
+    const project = this.#get(id);
+    if (!project.imported) return null;
+    let was = null;
+    let use = {};
+    try {
+      ({ url: was = null, use = {} } = JSON.parse(project.imported));
+    } catch {}
+    const { cf } = this.settings.connections();
+    if (!cf) return { was, checks: [{ kind: 'account', state: 'stuck', text: 'Connect Cloudflare in Settings first.' }] };
+    const { stores, addresses } = this.#ties(await readFile(join(this.dir(project), 'wrangler.toml'), 'utf8').catch(() => ''));
+    const checks = [];
+    const exists = await cf.workerExists(project.slug).catch(() => null);
+    checks.push(
+      exists
+        ? { kind: 'worker', state: 'ok', text: `Your Cloudflare account already has a Worker called ${project.slug}. Going live replaces its code with this project's, which is right if it is this app, copied over.` }
+        : { kind: 'worker', state: exists === false ? 'ok' : 'unsure', text: exists === false ? `It will run as a new Worker called ${project.slug} on your Cloudflare account.` : `flare0 could not see whether a Worker called ${project.slug} is already on your Cloudflare account. If one is, going live replaces its code.` },
+    );
+    for (const store of stores) {
+      const what = `the ${STORE_NAMES[store.kind]} it calls ${store.binding || 'its own'}`;
+      const there = await (store.kind === 'kv' ? cf.hasKv(store.id) : cf.hasD1(store.id));
+      checks.push({
+        kind: store.kind,
+        id: store.id,
+        binding: store.binding,
+        state: there ? 'ok' : there === false ? 'stuck' : 'unsure',
+        // The one on this account that stands for it, when whoever brought the project in said.
+        ...(there === false && use?.[store.id] ? { suggested: use[store.id] } : {}),
+        text: there ? `${what[0].toUpperCase()}${what.slice(1)} is on your Cloudflare account.` : there === false ? `Its settings point at ${what} on the Cloudflare account it came from (${store.id}), which is not on yours. Give the id of the one on your account.` : `flare0 could not see whether ${what} (${store.id}) is on your Cloudflare account.`,
+      });
+    }
+    let zones = null;
+    if (addresses.length) zones = await cf.zones().catch(() => null);
+    for (const address of addresses) {
+      const mine = zones && zones.some((zone) => address === zone || address.endsWith(`.${zone}`));
+      checks.push({
+        kind: 'address',
+        address,
+        state: mine ? 'ok' : zones ? 'stuck' : 'unsure',
+        text: mine ? `It will answer on ${address}, which is on a domain in your Cloudflare account.` : zones ? `Its settings ask for the address ${address}, on a domain that is not in your Cloudflare account. Change or remove the address below.` : `flare0 could not see whether ${address} is on a domain in your Cloudflare account.`,
+      });
+    }
+    return { was, checks };
+  }
+
+  // Points a project brought in from another flare0 at a store on this Cloudflare account, in
+  // place of the one it was bound to where it came from.
+  async relink(id, { from, to } = {}) {
+    const project = this.#ready(id);
+    if (!project.imported) throw new HttpError(409, 'This project is already live here');
+    to = String(to ?? '').trim();
+    const file = join(this.dir(project), 'wrangler.toml');
+    const toml = await readFile(file, 'utf8').catch(() => '');
+    const store = this.#ties(toml).stores.find((entry) => entry.id === from);
+    if (!store) throw new HttpError(404, 'That is no longer in this project\'s settings');
+    if (!STORE_ID.test(to)) throw new HttpError(400, `Paste the id of the ${STORE_NAMES[store.kind]}: letters a to f and digits, as Cloudflare shows it.`);
+    const there = await (store.kind === 'kv' ? this.settings.cloudflare().hasKv(to) : this.settings.cloudflare().hasD1(to));
+    if (there === false) throw new HttpError(400, `Your Cloudflare account has no ${STORE_NAMES[store.kind]} with that id.`);
+    this.#ready(id);
+    await writeFile(file, toml.split(`"${from}"`).join(`"${to}"`));
+    // Saved like any other change, which also sends it to GitHub. Nothing goes live.
+    this.#background(id, async () => {
+      await git.commitAll(this.exec, this.dir(project), `Use this account's ${STORE_NAMES[store.kind]}${store.binding ? ` for ${store.binding}` : ''}`, this.settings.connections().identity);
+      await this.#sync(id);
+    });
+    return this.#view(this.store.getProject(id));
   }
 
   // After a connection is added: save and deploy the projects that were waiting for it.

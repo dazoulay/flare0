@@ -33,6 +33,11 @@ export class GitHub {
     return this.request('GET', '/user');
   }
 
+  // The organisations the signed-in person belongs to, by name.
+  async orgs() {
+    return ((await this.request('GET', '/user/orgs?per_page=100')) ?? []).map((org) => org.login).filter(Boolean);
+  }
+
   createRepo(name, description) {
     return this.request('POST', '/user/repos', { name, description, private: true, auto_init: false });
   }

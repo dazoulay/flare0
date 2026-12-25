@@ -66,6 +66,46 @@ function appCard(project, actions) {
   );
 }
 
+// A project brought in from another flare0: its code and conversations are here, the app itself
+// is not on this Cloudflare account until its owner sends it there. What it is tied to is looked
+// at first, since some of it belonged to the account it came from.
+function arrivalCard(project, actions) {
+  const checks = h('div', { class: 'stack' }, h('p', { class: 'muted', role: 'status' }, 'Looking at what it needs on your Cloudflare account…'));
+  const go = h('button', { class: 'primary', type: 'button', disabled: true, onclick: actions.goLiveHere }, 'Go live here');
+  const mark = { ok: '✓', stuck: '!', unsure: '?' };
+  // One thing it is tied to, and where it stands. A store that is not on this account is given
+  // a box for the id of the one that is.
+  const row = (check) => {
+    const line = h('p', { class: `check ${check.state}` }, h('b', { 'aria-hidden': 'true' }, mark[check.state]), ' ', check.text);
+    if (check.state !== 'stuck' || !check.id) return line;
+    const error = h('p', { class: 'error', role: 'alert' });
+    const form = h('form', { class: 'stack' }, h('div', { class: 'row' }, h('input', { type: 'text', name: 'to', class: 'grow', value: check.suggested ?? '', placeholder: 'The id on your account', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, 'aria-label': `Id of ${check.binding || 'the store'} on your Cloudflare account` }), h('button', { type: 'submit' }, 'Use this id')), error);
+    form.addEventListener('submit', submitting(form, error, ({ to }) => actions.relink(check.id, to)));
+    return h('div', { class: 'stack' }, line, form);
+  };
+  api('GET', `/projects/${project.id}/arrival`)
+    .then((arrival) => {
+      const stuck = arrival.checks.some((check) => check.state === 'stuck');
+      checks.replaceChildren(
+        ...[
+          arrival.was && h('p', { class: 'muted' }, `Where it came from, it was live at ${arrival.was.replace(/^https?:\/\//, '')}.`),
+          ...arrival.checks.map(row),
+          h('p', { class: 'muted' }, stuck ? 'It can go live once the points marked ! are settled.' : 'Going live puts the code as it is now on the internet, on your Cloudflare account.'),
+        ].filter(Boolean),
+      );
+      go.disabled = stuck || project.busy || !project.connected.cloudflare || project.phase === 'plan';
+    })
+    .catch((err) => checks.replaceChildren(h('p', { class: 'error' }, err.message)));
+  return h(
+    'section',
+    { class: 'card stack' },
+    h('div', { class: 'row' }, h('h2', {}, 'Not live here yet'), h('span', { class: 'dot' })),
+    h('p', { class: 'muted' }, 'This project was brought in from another flare0. Its code and conversations are on this Mac. The app is not on the internet from here until you go live.'),
+    checks,
+    h('div', { class: 'actions' }, go, h('button', { type: 'button', onclick: () => actions.preview(!project.preview) }, project.preview ? 'Stop preview' : 'Start preview')),
+  );
+}
+
 // The address the deployed app answers on: its workers.dev one, or a domain of your own.
 function domainCard(project, actions) {
   const typed = h('input', { type: 'text', name: 'domain', value: project.domain ?? '', placeholder: 'app.example.com', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, 'aria-label': 'Your domain' });
@@ -129,7 +169,7 @@ function codeCard(project) {
 // `actions` is { preview(on), redeploy(), setDomain(domain, strict) }, supplied by the project view.
 export function hostingPanel(project, _insights, actions) {
   return [
-    appCard(project, actions),
+    project.imported ? arrivalCard(project, actions) : appCard(project, actions),
     domainCard(project, actions),
     codeCard(project),
     h('button', { class: 'big', type: 'button', onclick: () => renameSheet(project, () => nav.route()) }, 'Rename project'),
