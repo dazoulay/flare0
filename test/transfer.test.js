@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -246,6 +246,13 @@ test('a file that is not what flare0 writes is refused before anything in it is 
   await refused(pack('link', (top) => (writeFileSync(join(top, 'manifest.json'), manifest([])), mkdirSync(join(top, 'app')), symlinkSync('/etc/hosts', join(top, 'app', 'project.json')))));
   await refused(pack('names', (top) => writeFileSync(join(top, 'manifest.json'), manifest([{ slug: '../up', name: 'Up', repo: 'up' }]))));
   await refused(pack('repo', (top) => writeFileSync(join(top, 'manifest.json'), manifest([{ slug: 'app', name: 'App', repo: 'a b; rm' }]))));
+  // Two that are told apart from "not ours", since each has its own way out: a file that stops
+  // before its end, as an unfinished download does, and one this computer will not let be read.
+  const whole = pack('whole', (top) => (writeFileSync(join(top, 'manifest.json'), manifest([])), mkdirSync(join(top, 'app')), writeFileSync(join(top, 'app', 'project.json'), 'x'.repeat(40_000))));
+  writeFileSync(join(dir, 'short.tar'), readFileSync(whole).subarray(0, 12_000));
+  await assert.rejects(importInto(env, join(dir, 'short.tar')), { status: 400, message: /incomplete.*Fetch it again/ });
+  chmodSync(whole, 0o000);
+  await assert.rejects(importInto(env, whole), { status: 403, message: /did not let flare0 read that file/ });
   await assert.rejects(importInto(env, pack('newer', (top) => writeFileSync(join(top, 'manifest.json'), JSON.stringify({ format: 'flare0-projects', version: 2, projects: [] })))), { status: 400, message: /newer flare0/ });
 
   // One whose record says more than flare0 would have written is taken in as flare0 would have written it.

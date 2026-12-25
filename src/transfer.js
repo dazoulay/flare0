@@ -9,7 +9,7 @@
 // imports says where the repositories are now.
 
 import { createReadStream, createWriteStream, existsSync } from 'node:fs';
-import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, open as openFile, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -293,14 +293,31 @@ export async function exportFrom({ dataDir, ...rest }) {
 // would have written, and every entry a plain file or folder. Returns its list of contents.
 async function manifestOf(file, exec) {
   if (!(await regular(file))) throw new HttpError(400, 'That file was not found');
-  const refuse = () => new HttpError(400, 'That is not a file of flare0 projects');
+  const refuse = () => new HttpError(400, 'That is not a file of flare0 projects. Choose the file that Export projects wrote, whose name ends in .flare0projects.');
+  // Said apart, because each has its own way out: a file this Mac will not let flare0 read, one
+  // that is something else altogether, and one of ours that stops before its end.
+  let start;
+  try {
+    const handle = await openFile(file, 'r');
+    try {
+      start = (await handle.read(Buffer.alloc(512), 0, 512, 0)).buffer;
+    } finally {
+      await handle.close();
+    }
+  } catch (err) {
+    if (err.code === 'EPERM' || err.code === 'EACCES') throw new HttpError(403, 'This Mac did not let flare0 read that file. Move it to another folder, such as your home folder, and choose it again. Or allow flare0 to reach the folder it is in: System Settings, Privacy & Security, Files and Folders.');
+    throw new HttpError(400, `That file could not be read (${err.code ?? err.message})`);
+  }
+  if (start.subarray(257, 262).toString('latin1') !== 'ustar') throw refuse();
+  const cut = () => new HttpError(400, 'That file is incomplete: it stops before its end, so it may not have finished downloading or copying. Fetch it again, then choose it.');
   let names;
   let listing;
   try {
     names = (await tar(exec, ['-tf', file])).split('\n').filter(Boolean);
     listing = (await tar(exec, ['-tvf', file])).split('\n').filter(Boolean);
-  } catch {
-    throw refuse();
+  } catch (err) {
+    if (/not permitted|permission denied/i.test(err.message)) throw new HttpError(403, 'This Mac did not let flare0 read that file. Move it to another folder, such as your home folder, and choose it again.');
+    throw /truncated|unexpected eof|premature|damaged/i.test(err.message) ? cut() : refuse();
   }
   if (!names.length || names.length > MAX_ENTRIES || names.some((name) => !ENTRY.test(name))) throw refuse();
   // Nothing in it may be a link to somewhere else.
