@@ -1,6 +1,6 @@
 {
   "name": "flare0",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Type an idea and get a planned, built and deployed app on your own Cloudflare account, GitHub and Claude plan.",
   "keywords": [
     "cloudflare-workers",
