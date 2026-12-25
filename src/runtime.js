@@ -32,7 +32,7 @@ export function createRuntime({ dataDir, dbPath, fetch = globalThis.fetch, exec 
   // `front` brings flare0's own window forward: asked for when a step done in the browser is over.
   const welcome = app ? new Welcome({ store, settings, exec, launch, changed: () => health.reset(), front }) : null;
   // Its way in is made by the web server, which hands it over once it exists.
-  const phone = app ? new PhoneAccess({ store, secrets, previews, launch, exec, home, confirm: phoneConfirm, front }) : null;
+  const phone = app ? new PhoneAccess({ store, secrets, previews, launch, exec, home, keep: join(dataDir, 'cloudflared'), zoneOf: async (hostname) => (await settings.connections().cf?.zone(hostname)) ?? null, confirm: phoneConfirm, front }) : null;
   // What belongs to the Mac the app is on: opening at login, which only the app itself can
   // switch, and keeping the Mac awake.
   const autostart = app && appProgram ? new LoginItem({ exec, program: appProgram }) : null;

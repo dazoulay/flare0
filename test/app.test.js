@@ -421,17 +421,22 @@ test('a lasting phone address is a name on the owner’s domain, made by cloudfl
   assert.equal(env.fronts.length, 1);
   await until(() => env.phone.status().state === 'on', 'phone access on its lasting address');
   // A phone that signs in is now told that address, to know when it is on it.
-  const target = env.state.launches.filter((entry) => entry.cmd === 'cloudflared' && entry.args.includes('run')).at(-1).args[4];
+  const target = env.state.launches.filter((entry) => entry.cmd === 'cloudflared' && entry.args.includes('run')).at(-1).args.at(-2);
   const viaDoor = caller(target);
   const entered = await viaDoor('POST', '/api/login', { password: env.phone.status().password }, { Host: 'flare0.mine.example' });
   const asPhone = { Host: 'flare0.mine.example', Cookie: entered.headers.get('set-cookie').split(';')[0] };
   assert.equal((await viaDoor('GET', '/api/session', undefined, asPhone)).data.permanent, 'flare0.mine.example');
   assert.equal('permanent' in (await viaDoor('GET', '/api/session', undefined, { Host: 'flare0.mine.example' })).data, false);
 
+  // Every step is done under a permission flare0 keeps in a folder of its own, asked for with
+  // that folder as cloudflared's home, so one this computer already has is never used.
+  const cert = join(env.dataDir, 'cloudflared', '.cloudflared', 'cert.pem');
+  const own = ['tunnel', '--origincert', cert];
+  assert.equal(env.state.launches.find((entry) => entry.cmd === 'cloudflared' && entry.args[1] === 'login').env.HOME, join(env.dataDir, 'cloudflared'));
   const made = env.state.execs.filter((entry) => entry.cmd === 'cloudflared').map((entry) => entry.args);
-  const name = made[0][2];
+  const name = made[0].at(-1);
   assert.match(name, /^flare0-[0-9a-f]{8}$/);
-  assert.deepEqual(made, [['tunnel', 'create', name], ['tunnel', 'route', 'dns', name, 'flare0.mine.example']]);
+  assert.deepEqual(made, [[...own, 'create', name], [...own, 'route', 'dns', name, 'flare0.mine.example']]);
   assert.deepEqual([env.phone.status().lasting, env.phone.status().url, env.phone.status().setup], ['flare0.mine.example', 'https://flare0.mine.example', null]);
   // For its first minutes it is marked new, so the owner is told a phone may not find it yet.
   assert.equal(env.phone.status().fresh, true);
@@ -439,22 +444,44 @@ test('a lasting phone address is a name on the owner’s domain, made by cloudfl
   assert.equal(env.phone.status().fresh, false);
   // The tunnel now running is the named one, still leading to the password door.
   const running = env.state.launches.filter((entry) => entry.cmd === 'cloudflared' && entry.args.includes('run')).at(-1);
-  assert.deepEqual([running.args.slice(0, 4), running.args.at(-1), running.stopped], [['tunnel', '--no-autoupdate', 'run', '--url'], name, false]);
-  assert.equal(existsSync(join(env.dataDir, '.cloudflared', 'cert.pem')), true);
+  assert.deepEqual([running.args.slice(0, 6), running.args.at(-1), running.stopped], [[...own, '--no-autoupdate', 'run', '--url'], name, false]);
+  assert.equal(existsSync(cert), true);
+  assert.equal(existsSync(join(env.dataDir, '.cloudflared', 'cert.pem')), false);
 
-  // Given permission for another domain, cloudflared makes a name there instead. That is refused and undone.
-  env.state.routedAs = 'flare0.other.example';
+  // Given permission for another domain, cloudflared makes the name there instead, with that
+  // domain on its end, and calls it done. That is refused and undone, and the permission is
+  // dropped so that the next try asks for it again.
+  env.state.routedAs = 'phone.mine.example.other.example';
   await call('PUT', '/api/phone/address', { hostname: 'phone.mine.example' });
   await until(() => env.phone.status().setup?.state === 'failed', 'the wrong domain to be noticed');
-  assert.match(env.phone.status().setup.error, /permission for a different domain than mine\.example/);
+  assert.match(env.phone.status().setup.error, /permission for another domain than mine\.example.*phone\.mine\.example\.other\.example was made on the other domain/);
   assert.equal(env.phone.status().lasting, 'flare0.mine.example');
-  assert.deepEqual(env.state.execs.filter((entry) => entry.cmd === 'cloudflared').at(-1).args.slice(0, 3), ['tunnel', 'delete', '-f']);
+  assert.deepEqual(env.state.execs.filter((entry) => entry.cmd === 'cloudflared').at(-1).args, [...own, 'delete', '-f', env.state.execs.filter((entry) => entry.cmd === 'cloudflared').at(-1).args.at(-1)]);
+  assert.equal(existsSync(cert), false);
+
+  // When the Cloudflare account knows which domain the name is on, a permission for another one
+  // is caught before anything is made: nothing is left behind on the wrong domain.
+  env.state.routedAs = null;
+  env.state.zones = ['mine.example', 'other.example'];
+  await env.settings.saveCloudflare({ token: 'cf-secret' });
+  env.state.allowedZone = 'zone-other.example';
+  const before = env.state.execs.filter((entry) => entry.cmd === 'cloudflared').length;
+  await call('PUT', '/api/phone/address', { hostname: 'phone.mine.example' });
+  await until(() => env.phone.status().setup?.state === 'failed', 'the wrong choice to be noticed');
+  assert.match(env.phone.status().setup.error, /Another domain than mine\.example was chosen on Cloudflare’s page|Another domain than mine\.example was chosen/);
+  assert.deepEqual([env.state.execs.filter((entry) => entry.cmd === 'cloudflared').length, existsSync(cert)], [before, false]);
+  // Chosen right the next time, the name is made, and the tunnel before it is removed.
+  env.state.allowedZone = 'zone-mine.example';
+  await call('PUT', '/api/phone/address', { hostname: 'phone.mine.example' });
+  await until(() => env.phone.status().lasting === 'phone.mine.example', 'the new address to be made');
+  assert.deepEqual(env.state.execs.filter((entry) => entry.cmd === 'cloudflared').at(-1).args, [...own, 'delete', '-f', name]);
+  const renamed = env.store.getSetting('phone_tunnel');
 
   // Going back to an address that changes removes the tunnel.
   const back = (await call('DELETE', '/api/phone/address')).data;
   assert.equal(back.lasting, null);
   assert.equal(back.fresh, false);
-  assert.deepEqual(env.state.execs.filter((entry) => entry.cmd === 'cloudflared').at(-1).args, ['tunnel', 'delete', '-f', name]);
+  assert.deepEqual(env.state.execs.filter((entry) => entry.cmd === 'cloudflared').at(-1).args, [...own, 'delete', '-f', renamed]);
   await until(() => env.phone.status().url === 'https://demo-phone.trycloudflare.com', 'the changing address to return');
 });
 

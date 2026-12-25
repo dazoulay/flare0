@@ -155,6 +155,13 @@ export class Cloudflare {
     return (zones ?? []).map((zone) => zone.name);
   }
 
+  // The domain on this account that a name belongs to, as { id, name }, or null when none does.
+  async zone(hostname) {
+    const zones = await this.request('GET', `/zones?account.id=${encodeURIComponent(this.accountId)}&per_page=50`);
+    const fits = (zones ?? []).filter((zone) => hostname === zone.name || hostname.endsWith(`.${zone.name}`)).sort((a, b) => b.name.length - a.name.length);
+    return fits[0] ? { id: fits[0].id, name: fits[0].name } : null;
+  }
+
   async #graphql(query, variables) {
     const { res, data } = await this.#send('POST', '/graphql', { query, variables });
     if (!res.ok || data?.errors?.length) throw new UpstreamError(`Cloudflare analytics: ${data?.errors?.map((e) => e.message).join('; ') || `HTTP ${res.status}`}`, res.status);

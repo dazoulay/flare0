@@ -260,7 +260,9 @@ export function createFakes(root, { delayMs = 0, fresh = false, serve = false } 
     // cloudflared making, pointing and removing the tunnel behind a lasting phone address.
     if (cmd === 'cloudflared') {
       if (state.fail.cloudflared) return { code: 1, stdout: '', stderr: `ERR ${state.fail.cloudflared}` };
-      const out = args[1] === 'route' ? `Added CNAME ${state.routedAs ?? args.at(-1)} which will route to this tunnel` : args[1] === 'create' ? `Created tunnel ${args.at(-1)} with id demo` : 'Deleted';
+      // What is asked for comes after where the permission is kept, when that is said.
+      const act = args.find((arg, at) => at > 0 && !arg.startsWith('-') && args[at - 1] !== '--origincert');
+      const out = act === 'route' ? `Added CNAME ${state.routedAs ?? args.at(-1)} which will route to this tunnel` : act === 'create' ? `Created tunnel ${args.at(-1)} with id demo` : 'Deleted';
       return { code: 0, stdout: '', stderr: `INF ${out}\n` };
     }
 
@@ -340,7 +342,7 @@ export function createFakes(root, { delayMs = 0, fresh = false, serve = false } 
     let finish;
     const exited = new Promise((resolve) => (finish = resolve));
     // `end` is the command ending by itself, as a dropped tunnel does.
-    const entry = { cmd, args, cwd: options.cwd, stopped: false, end: () => finish() };
+    const entry = { cmd, args, cwd: options.cwd, env: options.env ?? {}, stopped: false, end: () => finish() };
     state.launches.push(entry);
     let served = null;
     const stop = () => ((entry.stopped = true), served?.close(), served?.closeAllConnections(), finish());
@@ -366,8 +368,11 @@ export function createFakes(root, { delayMs = 0, fresh = false, serve = false } 
     if (cmd === 'npx' && args.includes('login')) return signIn('Attempting to login via OAuth...\nVisit this link to authenticate: https://dash.cloudflare.com/oauth2/auth?demo\n', () => delete state.fail.wrangler);
     if (cmd === 'cloudflared' && args[1] === 'login') {
       return signIn('Please open the following URL and log in with your Cloudflare account:\n\nhttps://dash.cloudflare.com/argotunnel?demo\n', () => {
-        mkdirSync(join(root, '.cloudflared'), { recursive: true });
-        writeFileSync(join(root, '.cloudflared', 'cert.pem'), 'demo');
+        // Written under the home folder cloudflared was told of, and for the domain "chosen on the page".
+        const home = options.env?.HOME ?? root;
+        mkdirSync(join(home, '.cloudflared'), { recursive: true });
+        const token = Buffer.from(JSON.stringify({ zoneID: state.allowedZone ?? `zone-${(state.zones ?? ['example.com'])[0]}`, accountID: 'demo', apiToken: 'demo' })).toString('base64');
+        writeFileSync(join(home, '.cloudflared', 'cert.pem'), `-----BEGIN ARGO TUNNEL TOKEN-----\n${token}\n-----END ARGO TUNNEL TOKEN-----\n`);
       });
     }
     // Phone access: a tunnel that announces its address and stays up, and the Mac kept awake.

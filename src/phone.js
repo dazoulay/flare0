@@ -1,5 +1,5 @@
 import { randomBytes, randomInt } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { HttpError, addressIsPublic, exec as realExec, launch as realLaunch } from './util.js';
@@ -10,6 +10,21 @@ const FRESH_MS = 15 * 60_000;
 const MAX_RETRIES = 5;
 const QUICK_ADDRESS = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/;
 const HOSTNAME = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
+
+// The domain a permission from Cloudflare is for, by its id there, read from the file cloudflared
+// keeps it in. Null when the file is not one this can read.
+function allowedZone(cert) {
+  try {
+    const body = readFileSync(cert, 'utf8').split('\n').filter((line) => line && !line.startsWith('-----')).join('');
+    return JSON.parse(Buffer.from(body, 'base64').toString('utf8')).zoneID ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// Whether cloudflared said it pointed exactly this name at the tunnel. Allowed on another domain
+// only, it makes the name there instead (app.mine.example.other.example) and calls that success.
+const pointedAt = (said, hostname) => new RegExp(`(?<![a-z0-9.-])${hostname.replaceAll('.', '\\.')}(?![a-z0-9-]|\\.[a-z0-9])`, 'i').test(said);
 
 // A password a person can read off one screen and type on another: four groups of letters and
 // digits, none of which look like each other.
@@ -35,8 +50,26 @@ export class PhoneAccess {
 
   // `door` makes the password-asking way in (see createApp). `confirm` waits until a quick
   // address really works for the whole internet before it is shown.
-  constructor({ store, secrets, door, previews = null, launch = realLaunch, exec = realExec, confirm = addressIsPublic, home = homedir(), retryMs = RETRY_MS, front = () => {} }) {
-    Object.assign(this, { store, secrets, door, previews, launch, exec, confirm, home, retryMs, front });
+  // `keep` is a folder of flare0's own for the permission Cloudflare gives cloudflared, so that
+  // one this computer already has for some other domain is neither used nor touched. `zoneOf`
+  // says which domain of the person's Cloudflare account a name belongs to, when that is known.
+  constructor({ store, secrets, door, previews = null, launch = realLaunch, exec = realExec, confirm = addressIsPublic, home = homedir(), keep = join(home, '.flare0', 'cloudflared'), zoneOf = async () => null, retryMs = RETRY_MS, front = () => {} }) {
+    Object.assign(this, { store, secrets, door, previews, launch, exec, confirm, home, keep, zoneOf, retryMs, front });
+  }
+
+  get #cert() {
+    return join(this.keep, '.cloudflared', 'cert.pem');
+  }
+
+  // The start of a cloudflared command about a tunnel made under flare0's own permission.
+  get #own() {
+    return ['tunnel', '--origincert', this.#cert];
+  }
+
+  // The same for the tunnel in use, which an earlier flare0 may have made under the permission
+  // this computer already had.
+  #mine(...rest) {
+    return this.store.getSetting('phone_cert') === 'own' ? [...this.#own, ...rest] : ['tunnel', ...rest];
   }
 
   get password() {
@@ -90,7 +123,7 @@ export class PhoneAccess {
     let checking = false;
     let tunnel;
     try {
-      tunnel = this.launch('cloudflared', lasting ? ['tunnel', '--no-autoupdate', 'run', '--url', target, lasting.tunnel] : ['tunnel', '--no-autoupdate', '--url', target], {
+      tunnel = this.launch('cloudflared', lasting ? this.#mine('--no-autoupdate', 'run', '--url', target, lasting.tunnel) : ['tunnel', '--no-autoupdate', '--url', target], {
         onOutput: (text) => {
           if (this.#tunnel !== tunnel || this.#state !== 'starting') return;
           if (lasting) {
@@ -234,9 +267,17 @@ export class PhoneAccess {
   }
 
   async #makeLasting(hostname, setup) {
-    if (!existsSync(join(this.home, '.cloudflared', 'cert.pem'))) {
+    // The domain the name is on, when the person's Cloudflare account can say. A permission
+    // flare0 holds for another domain is of no use here, so it is asked for again.
+    const zone = await this.zoneOf(hostname).catch(() => null);
+    const wrong = () => zone && allowedZone(this.#cert) && allowedZone(this.#cert) !== zone.id;
+    const domain = zone?.name ?? hostname.split('.').slice(-2).join('.');
+    if (existsSync(this.#cert) && wrong()) rmSync(this.#cert, { force: true });
+    if (!existsSync(this.#cert)) {
       let said = '';
+      // cloudflared writes the permission under the home folder it is told of: flare0's own.
       setup.handle = this.launch('cloudflared', ['tunnel', 'login'], {
+        env: { HOME: this.keep },
         onOutput: (text) => {
           said = (said + text).slice(-4000);
           setup.url ??= said.match(/https:\/\/dash\.cloudflare\.com\/argotunnel\S+/)?.[0] ?? null;
@@ -245,41 +286,50 @@ export class PhoneAccess {
       await setup.handle.exited;
       setup.handle = null;
       if (this.#setup !== setup) return;
-      if (!existsSync(join(this.home, '.cloudflared', 'cert.pem'))) throw new Error('Cloudflare was not given permission. Try again, and press Authorize on the page that opens.');
+      if (!existsSync(this.#cert)) throw new Error('Cloudflare was not given permission. Try again, and press Authorize on the page that opens.');
       // The person is on Cloudflare's page in the browser. The code to scan is back in flare0.
       this.front();
+      if (wrong()) {
+        rmSync(this.#cert, { force: true });
+        throw new Error(`Another domain than ${domain} was chosen on Cloudflare's page. Try again, and choose ${domain} there.`);
+      }
     }
     setup.step = 'make';
     setup.url = null;
     const name = `flare0-${randomBytes(4).toString('hex')}`;
-    await this.#cloudflared(['tunnel', 'create', name]);
+    await this.#cloudflared([...this.#own, 'create', name]);
     try {
-      const routed = await this.#cloudflared(['tunnel', 'route', 'dns', name, hostname]);
-      // cloudflared can only write to the domain it was allowed on. Asked for a name on another
-      // domain, it quietly makes one on its own instead, which is not what was asked for.
-      if (!routed.toLowerCase().includes(hostname)) throw new Error(`Cloudflare was given permission for a different domain than ${hostname.split('.').slice(-2).join('.')}. Remove the file .cloudflared/cert.pem in your home folder and try again, choosing that domain on the page that opens.`);
+      const routed = await this.#cloudflared([...this.#own, 'route', 'dns', name, hostname]);
+      // Only reached when the account could not say which domain the name is on: the name was
+      // made on the domain that was allowed instead. The permission is dropped, to be asked for again.
+      if (!pointedAt(routed, hostname)) {
+        rmSync(this.#cert, { force: true });
+        const stray = routed.toLowerCase().match(new RegExp(`${hostname.replaceAll('.', '\\.')}[a-z0-9.-]*`))?.[0];
+        throw new Error(`Cloudflare was given permission for another domain than ${domain}. Try again, and choose ${domain} on the page that opens.${stray ? ` The name ${stray} was made on the other domain, and can be removed in Cloudflare.` : ''}`);
+      }
     } catch (err) {
-      await this.#cloudflared(['tunnel', 'delete', '-f', name]).catch(() => {});
+      await this.#cloudflared([...this.#own, 'delete', '-f', name]).catch(() => {});
       throw new Error(/already exists/i.test(err.message) ? `${hostname} is already in use on your domain. Choose another name.` : err.message);
     }
-    const before = this.lasting;
+    const before = this.lasting && this.#mine('delete', '-f', this.lasting.tunnel);
     this.store.setSetting('phone_tunnel', name);
     this.store.setSetting('phone_hostname', hostname);
     this.store.setSetting('phone_hostname_at', String(Date.now()));
-    if (before) await this.#cloudflared(['tunnel', 'delete', '-f', before.tunnel]).catch(() => {});
+    this.store.setSetting('phone_cert', 'own');
+    if (before) await this.#cloudflared(before).catch(() => {});
     await this.#restart();
   }
 
   // Goes back to an address that changes. The name stays in the domain's records, pointing
   // nowhere, until it is removed in Cloudflare.
   async removeLasting() {
-    const { lasting } = this;
+    const remove = this.lasting && this.#mine('delete', '-f', this.lasting.tunnel);
     this.#setup?.handle?.stop();
     this.#setup = null;
     this.store.setSetting('phone_tunnel', '');
     this.store.setSetting('phone_hostname', '');
     await this.#restart();
-    if (lasting) await this.#cloudflared(['tunnel', 'delete', '-f', lasting.tunnel]).catch(() => {});
+    if (remove) await this.#cloudflared(remove).catch(() => {});
     return this.status();
   }
 
