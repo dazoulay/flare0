@@ -130,7 +130,7 @@ test('the welcome fetches Claude Code, signs in to all three, and only then lets
   assert.equal((await status()).github.job.code, 'FLAR-E000');
   await until(async () => (await status()).github.connected, 'GitHub connected');
   assert.equal((await status()).github.login, 'demo');
-  assert.deepEqual(env.state.launches.find((entry) => entry.cmd === 'gh').args, ['auth', 'login', '--web', '--hostname', 'github.com', '--git-protocol', 'https']);
+  assert.deepEqual(env.state.launches.find((entry) => entry.cmd === 'gh').args, ['auth', 'login', '--web', '--hostname', 'github.com', '--git-protocol', 'https', '--no-expiring']);
 
   await call('POST', '/api/welcome/signin/cloudflare');
   await until(async () => (await status()).cloudflare.connected, 'Cloudflare connected');

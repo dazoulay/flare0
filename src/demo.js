@@ -117,7 +117,8 @@ export function createFakes(root, { delayMs = 0, fresh = false, serve = false } 
     state.calls.push({ method, url: String(url), headers: init.headers ?? {}, body });
 
     if (target.host === 'api.github.com') {
-      if (state.fail.github) return json({ message: 'Bad credentials' }, 401);
+      // A number turns that many asks away and then lets the rest through.
+      if (typeof state.fail.github === 'number' ? state.fail.github-- > 0 : state.fail.github) return json({ message: 'Bad credentials' }, 401);
       if (target.pathname === '/user') return json({ login: 'demo', id: 1 });
       if (target.pathname === '/user/orgs') return json((state.orgs ?? []).map((login) => ({ login })));
       if (target.pathname === '/user/repos' && method === 'POST') {
@@ -270,7 +271,8 @@ export function createFakes(root, { delayMs = 0, fresh = false, serve = false } 
     }
 
     if (cmd === 'gh') {
-      if (state.fail.gh) return { code: 1, stdout: '', stderr: 'not logged in' };
+      // True for a plain signed-out answer, or the words of some other failure.
+      if (state.fail.gh) return { code: 1, stdout: '', stderr: typeof state.fail.gh === 'string' ? state.fail.gh : 'not logged in' };
       return { code: 0, stdout: 'gh-cli-secret\n', stderr: '' };
     }
 

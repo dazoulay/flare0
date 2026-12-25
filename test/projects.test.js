@@ -1270,6 +1270,26 @@ test('a sign-in that has lapsed is noticed, and seen to be put right', async (t)
   assert.equal((await env.health.check({ fresh: true })).github, 'expired');
   delete env.state.fail.github;
 
+  // Turned away once and then let in is a renewal that had not gone through yet, not a lapse.
+  env.state.fail.github = 1;
+  assert.equal((await env.health.check({ fresh: true })).github, 'ok');
+  delete env.state.fail.github;
+
+  // The GitHub tool not answering, or failing for a reason of its own, says nothing either way.
+  env.state.fail.gh = 'Timed out after 180s';
+  assert.equal((await env.health.check({ fresh: true })).github, null);
+  await assert.rejects(env.settings.connections().githubToken(), { status: 503, message: /could not be read just now/ });
+  // Its newer wording for a sign-in that ran out is a lapse.
+  env.state.fail.gh = "the token for github.com has expired; please run 'gh auth login' to re-authenticate";
+  assert.equal((await env.health.check({ fresh: true })).github, 'expired');
+  env.state.fail.gh = false;
+
+  // Asked by several at once, the tool is run once and given time: it may be renewing the sign-in.
+  const before = env.state.execs.filter((entry) => entry.cmd === 'gh').length;
+  const { githubToken } = env.settings.connections();
+  assert.deepEqual(await Promise.all([githubToken(), githubToken(), githubToken()]), ['gh-cli-secret', 'gh-cli-secret', 'gh-cli-secret']);
+  assert.equal(env.state.execs.filter((entry) => entry.cmd === 'gh').length, before + 1);
+
   // Claude Code can believe it is signed in and still be turned away: a turn says so.
   const project = await ready(env, { name: 'Lapsed' });
   env.state.fail.claude = 'Invalid API key · Please run /login';

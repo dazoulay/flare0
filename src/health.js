@@ -44,11 +44,16 @@ export class Health {
   async #github() {
     const { github } = this.settings.connections();
     if (!github) return null;
-    try {
-      await github.getUser();
-      return 'ok';
-    } catch (err) {
-      return refused(err, [401]) ? 'expired' : null;
+    // Asked twice before it is called lapsed. The GitHub CLI may hold a sign-in it renews every few
+    // hours, and a renewal that did not go through leaves a token GitHub turns away just once.
+    for (let tries = 0; ; tries++) {
+      try {
+        await github.getUser();
+        return 'ok';
+      } catch (err) {
+        if (!refused(err, [401])) return null;
+        if (tries) return 'expired';
+      }
     }
   }
 

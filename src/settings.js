@@ -6,6 +6,9 @@ import { HttpError, UpstreamError, exec as realExec } from './util.js';
 
 const AI_MODES = ['subscription', 'api_key'];
 const WRANGLER_TOKEN_MS = 5 * 60_000;
+const GH_TOKEN_MS = 3 * 60_000;
+// What the GitHub CLI says when there is no sign-in to use, in its older and newer wording.
+const GH_SIGNED_OUT = /no oauth token|not logged in|has expired|gh auth login/i;
 
 async function rejecting(promise) {
   try {
@@ -25,18 +28,29 @@ export class Settings {
     this.exec = exec;
   }
 
-  // Asks the GitHub CLI for its token each time, so it never lands in our database.
-  async #cliToken() {
+  // Asks the GitHub CLI for its token each time, so it never lands in our database. One ask at a
+  // time, and given minutes rather than seconds: a sign-in of the kind that runs out is renewed by
+  // this very command, and a renewal cut short can lose the sign-in altogether.
+  #asking = null;
+
+  #cliToken() {
+    return (this.#asking ??= this.#askCli().finally(() => (this.#asking = null)));
+  }
+
+  async #askCli() {
     const hint = 'Install the GitHub CLI and run "gh auth login", or paste a token instead.';
     let result;
     try {
-      result = await this.exec('gh', ['auth', 'token'], { timeoutMs: 15_000 });
+      result = await this.exec('gh', ['auth', 'token'], { timeoutMs: GH_TOKEN_MS });
     } catch {
       throw new HttpError(400, `The GitHub CLI (gh) was not found. ${hint}`);
     }
     const token = result.stdout.trim();
-    if (result.code !== 0 || !token) throw new HttpError(400, `The GitHub CLI is not signed in. ${hint}`);
-    return token;
+    if (result.code === 0 && token) return token;
+    // Only its own word for it means signed out. Anything else (no answer in time, a renewal that
+    // could not reach GitHub) says nothing about the sign-in.
+    if (GH_SIGNED_OUT.test(result.stderr)) throw new HttpError(400, `The GitHub CLI is not signed in. ${hint}`);
+    throw new HttpError(503, 'The GitHub sign-in could not be read just now. Try again in a moment.');
   }
 
   // Asks Wrangler for its sign-in token, which it refreshes itself. Kept in memory for a few minutes

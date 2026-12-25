@@ -13,7 +13,9 @@ const SIGN_INS = {
   // Claude's page hands the browser back to this Mac. Where that fails, the page shows a code
   // instead, which is typed to the sign-in here.
   claude: { cmd: 'claude', args: ['auth', 'login'], input: true, failed: 'Claude did not finish signing in. Press the button to try again.', refused: 'Claude did not accept that code. Each try has a code of its own: press the button to start again, then paste the new code.' },
-  github: { cmd: 'gh', args: ['auth', 'login', '--web', '--hostname', 'github.com', '--git-protocol', 'https'], failed: 'GitHub did not finish connecting. Press the button to try again.' },
+  // A sign-in that does not run out. The kind that does is renewed every few hours, signs out any
+  // older GitHub CLI on the same Mac, and can be lost when a renewal is cut short.
+  github: { cmd: 'gh', args: ['auth', 'login', '--web', '--hostname', 'github.com', '--git-protocol', 'https', '--no-expiring'], failed: 'GitHub did not finish connecting. Press the button to try again.' },
   cloudflare: { cmd: 'npx', args: ['--yes', 'wrangler@4', 'login'], failed: 'Cloudflare did not finish connecting. Press the button to try again.' },
 };
 
