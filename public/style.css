@@ -318,6 +318,8 @@ ul.notes ul.notes { margin-top: 0.3rem; }
 .grip.box::after { content: ''; position: absolute; left: calc(50% - 1.25rem); right: auto; top: calc(50% - 1px); bottom: auto; width: 2.5rem; height: 2px; border-radius: 2px; background: var(--accent); opacity: 0; transition: opacity 0.12s; }
 .grip.box:hover::after, .grip.box:focus-visible::after, .grip.box.dragging::after { opacity: 1; }
 .grip.box:focus-visible { outline: none; }
+.composer textarea::placeholder, .composer .ruler { font-size: 0.875rem; line-height: 1.35; }
+.composer .ruler { position: absolute; visibility: hidden; pointer-events: none; white-space: pre-wrap; overflow-wrap: break-word; }
 .composer textarea:focus-visible { outline: none; border-color: transparent; }
 /* The message box has no edge of its own, so the bar around it shows when it has the keyboard. */
 .dock:has(.composer textarea:focus-visible) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow); }

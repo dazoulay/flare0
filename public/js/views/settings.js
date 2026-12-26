@@ -15,6 +15,55 @@ import { signInAgain } from './welcome.js';
 // The tab last looked at, kept while the page is open.
 let lastTab = null;
 
+// On a phone using the permanent address: a newer flare0 installed from where you are, with
+// nothing to answer on the Mac. flare0 closes for it and opens again at the same address, and
+// this card follows it through and brings the page back.
+function updateFromAfar(first) {
+  const card = h('section', { class: 'card stack' });
+  let timer = null;
+  // Once the install has begun, the next answer comes from the flare0 that opened after it.
+  let leaving = false;
+  const again = (ms) => (clearTimeout(timer), (timer = setTimeout(look, ms)));
+  async function look() {
+    if (!card.isConnected) return;
+    const info = await api('GET', '/app').catch(() => null);
+    if (leaving && info?.update && info.update.state !== 'installing') return location.reload();
+    // No answer: flare0 has closed for the update, or the phone is out of reach for a moment.
+    if (!info?.update) return again(3000);
+    draw(info);
+  }
+  async function install(button) {
+    button.disabled = true;
+    try {
+      draw(await api('POST', '/app/install'));
+    } catch (err) {
+      button.disabled = false;
+      toast(err.message);
+    }
+  }
+  function draw({ version, update }) {
+    const { state } = update;
+    if (state === 'installing') leaving = true;
+    const waiting = ['looking', 'downloading', 'installing'].includes(state);
+    const said = {
+      looking: 'Looking for a newer flare0…',
+      downloading: `Downloading flare0 ${update.version ?? ''}…`,
+      installing: `Installing flare0 ${update.version ?? ''}. flare0 is closing and will open again by itself. This page comes back in a minute or so.`,
+      none: 'This is the newest flare0.',
+      failed: update.error,
+    }[state];
+    card.replaceChildren(
+      h('div', { class: 'row' }, h('h2', {}, 'Updates'), h('span', { class: 'muted' }, `flare0 ${version}`)),
+      h('p', { class: 'muted', role: 'status' }, said ?? (update.version ? `flare0 ${update.version} is ready to install.` : 'Installs a newer flare0 if there is one, with nothing to answer on your Mac.')),
+      waiting ? null : h('p', { class: 'muted' }, 'flare0 closes and opens again, which takes a minute or so. Then you carry on here.'),
+      waiting ? null : h('button', { type: 'button', onclick: (event) => install(event.currentTarget) }, 'Install update and restart'),
+    );
+    if (waiting) again(state === 'installing' ? 3000 : 2000);
+  }
+  draw(first);
+  return card;
+}
+
 // `wanted` is the tab named in the address, as in #settings-accounts.
 export async function settingsView(my, wanted = null) {
   // The heading shows at once; the connections follow when they have loaded.
@@ -23,11 +72,14 @@ export async function settingsView(my, wanted = null) {
   view.replaceChildren(backHeader('Settings'));
   const settings = await api('GET', '/settings');
   // True in the Mac app's own window, where signing in is done for you and phone access lives.
-  const app = !!(await session.load()).phone;
+  const here = await session.load();
+  const app = !!here.phone;
   if (!nav.isCurrent(my)) return;
   const { cloudflare, github, ai } = settings;
   // The Mac app's own version, and whether it can look for a newer one.
   const about = app ? await api('GET', '/app').catch(() => null) : null;
+  // A phone on the permanent address may have a newer flare0 installed from where it is.
+  const away = !app && here.permanent ? await api('GET', '/app').catch(() => null) : null;
   if (!nav.isCurrent(my)) return;
 
   const saved = (title) => {
@@ -246,7 +298,7 @@ export async function settingsView(my, wanted = null) {
   // Settings in tabs, each holding what belongs together. One with nothing to show here (remote
   // access outside the Mac app's own window) is left out.
   const tabs = [
-    ['general', 'General', [appearance, startup, app ? null : homeScreen, updates, h('p', { class: 'muted center' }, h('button', { class: 'linkish', type: 'button', onclick: termsSheet }, 'Terms of use'))]],
+    ['general', 'General', [appearance, startup, app ? null : homeScreen, updates, away?.update ? updateFromAfar(away) : null, h('p', { class: 'muted center' }, h('button', { class: 'linkish', type: 'button', onclick: termsSheet }, 'Terms of use'))]],
     [
       'accounts',
       'Accounts',

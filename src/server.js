@@ -238,8 +238,19 @@ export function createApp({ service, settings, transfer = null, notices = null, 
       // The Mac app's own version, and a look for a newer one, which the app itself then offers.
       if (a === 'app' && mac && !b && method === 'GET') return { version, updates: !!updates };
       if (a === 'app' && mac && updates && b === 'update' && !c && method === 'POST') {
-        updates();
+        updates.check();
         return { asked: true };
+      }
+      // A phone has no use for that window, so it may have the update installed without it:
+      // flare0 closes, and opens again as the newer one. Only on the address that never changes,
+      // where flare0 comes back to the same place; a temporary address would be a new one.
+      if (a === 'app' && !mac && updates && phone?.lasting) {
+        if (!b && method === 'GET') return { version, update: updates.status() };
+        if (b === 'install' && !c && method === 'POST') {
+          const busy = service.list().filter((project) => project.busy);
+          if (busy.length) throw new HttpError(409, `Claude is still working on ${busy.length === 1 ? busy[0].name : `${busy.length} projects`}. Install the update when it has finished.`);
+          return { version, update: updates.install() };
+        }
       }
 
       // Projects written to a file, and brought in from one. The file is on the Mac and is chosen

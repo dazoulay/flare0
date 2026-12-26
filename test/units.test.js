@@ -15,6 +15,7 @@ import { doctor } from '../src/doctor.js';
 import { GitHub } from '../src/github.js';
 import { Push } from '../src/push.js';
 import { templateFiles } from '../src/templates.js';
+import { Updates } from '../src/updates.js';
 import { exec, slugify, stripAnsi, UpstreamError } from '../src/util.js';
 
 const reply = (body, status = 200) => new Response(JSON.stringify(body), { status });
@@ -498,4 +499,39 @@ test('the GitHub sign-in finds the code in either wording gh has used', async ()
     assert.equal(job.code, 'ABCD-1234');
     assert.equal(job.url, 'https://github.com/login/device');
   }
+});
+
+test('an update asked for from a phone is followed by what the Mac app says of it', () => {
+  const said = [];
+  let now = 0;
+  const updates = new Updates({ say: (line) => said.push(line), now: () => now });
+  assert.deepEqual(updates.status(), { state: 'idle', version: null, error: null });
+  // What the app says unasked changes nothing but the version that is waiting.
+  updates.heard('update none');
+  updates.heard('update failed No connection');
+  assert.equal(updates.status().state, 'idle');
+  updates.heard('update ready 1.3.0');
+  assert.deepEqual(updates.status(), { state: 'idle', version: '1.3.0', error: null });
+
+  assert.equal(updates.install().state, 'looking');
+  assert.deepEqual(said, ['flare0: install the update']);
+  updates.heard('update installing 1.3.0\n');
+  assert.deepEqual(updates.status(), { state: 'installing', version: '1.3.0', error: null });
+  updates.heard('update failed The update could not be checked.');
+  assert.deepEqual(updates.status(), { state: 'failed', version: '1.3.0', error: 'The update could not be checked.' });
+
+  // Nothing newer.
+  const fresh = new Updates({ say: () => {}, now: () => now });
+  fresh.install();
+  fresh.heard('update none');
+  assert.equal(fresh.status().state, 'none');
+  // No answer at all is given up on, where a download is left the time it takes.
+  fresh.install();
+  now += 3 * 60_000;
+  assert.equal(fresh.status().state, 'failed');
+  assert.match(fresh.status().error, /did not answer/);
+  fresh.install();
+  fresh.heard('update found 1.3.0');
+  now += 30 * 60_000;
+  assert.deepEqual(fresh.status(), { state: 'downloading', version: '1.3.0', error: null });
 });

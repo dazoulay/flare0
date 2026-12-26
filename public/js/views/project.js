@@ -198,8 +198,8 @@ export async function projectView(id, my) {
   // Focusable, so it can be scrolled and read with the keyboard alone.
   const terminal = h('div', { class: 'term', role: 'region', 'aria-label': 'Live session screen', tabindex: '0' }, history, screen);
   const input = h('textarea', { name: 'prompt', rows: 2, 'aria-label': 'Message to Claude', 'aria-autocomplete': 'list', 'aria-controls': 'suggestions', 'aria-describedby': 'prompt-hint' });
-  const hint = h('span', { id: 'prompt-hint', class: 'sr' }, 'Type a slash for commands, an at sign to point at a file of this project, or a percent sign to mention another project.');
-  const send = h('button', { class: 'primary', type: 'submit', disabled: true }, 'Send');
+  const hint = h('span', { id: 'prompt-hint', class: 'sr' }, 'Type a slash for commands, an at sign to point at a file of this project, or a percent sign to mention another project. Return starts a new line; Command and Return sends.');
+  const send = h('button', { class: 'primary', type: 'submit', disabled: true, title: 'Send (Command and Return)', 'aria-keyshortcuts': 'Meta+Enter Control+Enter' }, 'Send');
   // Files to show Claude with the next prompt: chosen with the button, dropped on the page or pasted.
   let files = [];
   const picker = h('input', { type: 'file', multiple: true, hidden: true });
@@ -342,6 +342,13 @@ export async function projectView(id, my) {
   input.addEventListener('input', suggest);
   input.addEventListener('blur', () => setTimeout(closeMenu, 150));
   input.addEventListener('keydown', (event) => {
+    // Return alone starts a new line. With Command held (Control on other keyboards) it sends.
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      closeMenu();
+      if (!send.disabled) composer.requestSubmit();
+      return;
+    }
     if (!offered.length) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') chosen = (chosen + (event.key === 'ArrowDown' ? 1 : offered.length - 1)) % offered.length;
     else if (event.key === 'Enter' || event.key === 'Tab') pick(offered[chosen]);
@@ -350,7 +357,13 @@ export async function projectView(id, my) {
     event.preventDefault();
     if (offered.length) drawMenu();
   });
-  const composer = h('form', { class: 'composer', 'aria-label': 'Message to Claude' }, attach, picker, input, hint, send);
+  // Set in the placeholder's own type and as wide as the box, to tell whether the longer placeholder fits.
+  const ASK = 'What would you like to change?';
+  const MORE = `${ASK} @tag files, /use commands, or % to reference other projects.`;
+  const ruler = h('span', { class: 'ruler', 'aria-hidden': 'true' }, MORE);
+  const composer = h('form', { class: 'composer', 'aria-label': 'Message to Claude' }, attach, picker, input, hint, ruler, send);
+  // Dragged taller, or in a wider window, the box may have room for more of the placeholder.
+  new ResizeObserver(() => project && (input.placeholder = placeholder())).observe(input);
   // Shown when the running app reports an error, with a way to hand it straight to Claude.
   const problem = h('div', { class: 'problem', hidden: true });
   const build = h('button', { class: 'primary big', type: 'button', hidden: true }, 'Build it');
@@ -544,7 +557,14 @@ export async function projectView(id, my) {
     }
   }
 
-  const placeholder = () => (tab === 'live' ? 'Type to the live session…' : project.busy ? 'Add to what Claude is doing…' : project.phase === 'plan' ? 'Or say it in your own words…' : 'What should it do?');
+  // The longer invitation is shown where the box has room for all of it; a small box keeps to the question.
+  function invite() {
+    if (!input.clientWidth) return MORE;
+    const box = getComputedStyle(input);
+    ruler.style.width = `${input.clientWidth - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight)}px`;
+    return ruler.offsetHeight <= input.clientHeight - parseFloat(box.paddingTop) - parseFloat(box.paddingBottom) + 1 ? MORE : ASK;
+  }
+  const placeholder = () => (tab === 'live' ? 'Type to the live session…' : project.busy ? 'Add to what Claude is doing…' : project.phase === 'plan' ? 'Or say it in your own words…' : invite());
 
   function showTab(next) {
     // Leaving the terminal for the chat ends the live session, so what was said in it is saved

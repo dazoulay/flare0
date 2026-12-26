@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { LookAround } from '../src/lookaround.js';
 import { Secrets } from '../src/secrets.js';
 import { createApp } from '../src/server.js';
+import { Updates } from '../src/updates.js';
 import { command } from '../src/util.js';
 import { makeEnv } from './helpers.js';
 
@@ -238,12 +239,13 @@ test('the Mac app says its version and looks for a newer one when asked, on the 
     t.after(() => new Promise((done) => (server.closeAllConnections(), server.close(done))));
     return { server, call: caller(`http://127.0.0.1:${server.address().port}`) };
   };
-  const { server, call } = await serve({ version: '1.2.3', updates: () => asked.push('look') });
+  const updates = new Updates({ say: (line) => asked.push(line) });
+  const { server, call } = await serve({ version: '1.2.3', updates });
   assert.deepEqual((await call('GET', '/api/app')).data, { version: '1.2.3', updates: true });
   // The same number sits beside flare0's name on every screen, for whoever is signed in.
   assert.equal((await call('GET', '/api/session')).data.version, '1.2.3');
   assert.deepEqual((await call('POST', '/api/app/update')).data, { asked: true });
-  assert.deepEqual(asked, ['look']);
+  assert.deepEqual(asked, ['flare0: check for updates']);
 
   // A phone is not offered it: the window that would ask is on the Mac.
   const door = await server.door({ password: () => 'open sesame', redeem: () => false });
@@ -253,7 +255,35 @@ test('the Mac app says its version and looks for a newer one when asked, on the 
   const cookie = { Cookie: entered.headers.get('set-cookie').split(';')[0] };
   assert.equal((await viaDoor('GET', '/api/app', undefined, cookie)).status, 404);
   assert.equal((await viaDoor('POST', '/api/app/update', undefined, cookie)).status, 404);
-  assert.deepEqual(asked, ['look']);
+  // Nor, on a temporary address, the install that needs no window: flare0 would open again
+  // at an address the phone does not know.
+  assert.equal((await viaDoor('POST', '/api/app/install', undefined, cookie)).status, 404);
+  assert.deepEqual(asked, ['flare0: check for updates']);
+
+  // On the permanent address the phone may have the update installed, and follows what becomes of it.
+  env.store.setSetting('phone_hostname', 'flare0.mine.example');
+  env.store.setSetting('phone_tunnel', 'tunnel-1');
+  assert.deepEqual((await viaDoor('GET', '/api/app', undefined, cookie)).data, { version: '1.2.3', update: { state: 'idle', version: null, error: null } });
+  assert.equal((await viaDoor('POST', '/api/app/update', undefined, cookie)).status, 404);
+  assert.equal((await viaDoor('POST', '/api/app/install', undefined, cookie)).data.update.state, 'looking');
+  assert.equal(asked.at(-1), 'flare0: install the update');
+  updates.heard('update found 1.3.0');
+  assert.deepEqual((await viaDoor('GET', '/api/app', undefined, cookie)).data.update, { state: 'downloading', version: '1.3.0', error: null });
+  updates.heard('update installing 1.3.0');
+  assert.equal((await viaDoor('GET', '/api/app', undefined, cookie)).data.update.state, 'installing');
+  // The Mac's own window keeps its button and is not given this one.
+  assert.equal((await call('POST', '/api/app/install')).status, 404);
+  // Not without signing in.
+  assert.equal((await viaDoor('POST', '/api/app/install')).status, 401);
+
+  // Not while Claude is at work, which closing flare0 would cut short.
+  const project = env.service.create({ name: 'Recipe box', dev: false });
+  const refused = await viaDoor('POST', '/api/app/install', undefined, cookie);
+  assert.equal(refused.status, 409);
+  assert.match(refused.data.error, /still working on Recipe box/);
+  await env.service.idle();
+  assert.equal((await viaDoor('POST', '/api/app/install', undefined, cookie)).status, 200);
+  assert.ok(project.id);
 
   // A copy built on this Mac cannot update itself, and says so.
   const built = await serve({ version: '1.2.3' });

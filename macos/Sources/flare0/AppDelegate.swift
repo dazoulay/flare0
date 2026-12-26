@@ -20,6 +20,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     server.onFront = { [weak self] in self?.browser.show() }
     server.canUpdate = updater.available
     server.onCheckUpdates = { [weak self] in self?.updater.check() }
+    // From a phone the update is installed with nothing to answer here, and what becomes of it
+    // is said back to the server for the phone to show.
+    server.onInstallUpdate = { [weak self] in self?.updater.install() }
+    updater.onAnswer = { [weak self] answer in self?.server.tell("update \(answer)") }
+    // Closing for an update was asked for already: it is not the moment to ask about quitting.
+    updater.onRestart = { [weak self] in self?.confirmedQuit = true }
     server.onAllowNotices = { [weak self] in self?.notices.allow() }
     server.onNotify = { [weak self] message in
       self?.notices.show(title: message["title"] ?? "flare0", body: message["body"] ?? "", place: message["url"] ?? "", tag: message["tag"] ?? "", kind: message["kind"] ?? "")
@@ -67,6 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     case .running(let url):
       statusLine.title = "flare0 is running"
       browser.open(url)
+      updater.repeatAnswer()
     case .stopped(let detail):
       statusLine.title = "flare0 has stopped"
       browser.showStopped(detail)

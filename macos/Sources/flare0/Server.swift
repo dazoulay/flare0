@@ -22,6 +22,8 @@ final class Server {
   var canUpdate = false
   /// Settings has a button that asks for a look for a newer flare0.
   var onCheckUpdates: (() -> Void)?
+  /// Someone using flare0 from their phone asked for the newer flare0 to be installed from there.
+  var onInstallUpdate: (() -> Void)?
   /// The server has something to tell the person: a title, what to say, and where it leads.
   var onNotify: (([String: String]) -> Void)?
   /// Notifications on this Mac were switched on in Settings, so macOS is asked to allow them.
@@ -83,6 +85,8 @@ final class Server {
     }
 
     do {
+      // A server that has just gone must not take the app with it when something is said to it.
+      _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
       try process.run()
       self.process = process
       self.input = input
@@ -99,6 +103,12 @@ final class Server {
     let deadline = Date().addingTimeInterval(3)
     while process.isRunning && Date() < deadline { usleep(50_000) }
     if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+  }
+
+  /// Says one line to the server, which reads what the shell writes to it.
+  func tell(_ line: String) {
+    guard let process, process.isRunning, let handle = input?.fileHandleForWriting else { return }
+    try? handle.write(contentsOf: Data((line.replacingOccurrences(of: "\n", with: " ") + "\n").utf8))
   }
 
   // The last lines the server wrote, for showing when it stops unexpectedly.
@@ -118,6 +128,7 @@ final class Server {
     let said = String(decoding: data, as: UTF8.self)
     if said.contains("flare0: bring the window forward") { onFront?() }
     if said.contains("flare0: check for updates") { onCheckUpdates?() }
+    if said.contains("flare0: install the update") { onInstallUpdate?() }
     // A notification comes as one line, which may arrive in pieces.
     unread += said
     var lines = unread.components(separatedBy: "\n")
