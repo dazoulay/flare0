@@ -505,26 +505,52 @@ test('an update asked for from a phone is followed by what the Mac app says of i
   const said = [];
   let now = 0;
   const updates = new Updates({ say: (line) => said.push(line), now: () => now });
-  assert.deepEqual(updates.status(), { state: 'idle', version: null, error: null });
-  // What the app says unasked changes nothing but the version that is waiting.
+  const quiet = { state: 'idle', version: null, error: null, newer: null, known: false, checking: false };
+  assert.deepEqual(updates.status(), quiet);
+  // What the app says unasked of an install changes nothing.
   updates.heard('update none');
   updates.heard('update failed No connection');
-  assert.equal(updates.status().state, 'idle');
-  updates.heard('update ready 1.3.0');
-  assert.deepEqual(updates.status(), { state: 'idle', version: '1.3.0', error: null });
+  assert.deepEqual(updates.status(), quiet);
 
-  assert.equal(updates.install().state, 'looking');
+  // A look asks the app once, and its answer names the newer flare0 or says there is none.
+  assert.equal(updates.look().checking, true);
+  updates.look();
+  assert.deepEqual(said, ['flare0: look for an update']);
+  updates.heard('update newest');
+  assert.deepEqual(updates.status(), { ...quiet, known: true });
+  updates.look();
+  updates.heard('update available 1.3.0');
+  assert.deepEqual(updates.status(), { ...quiet, newer: '1.3.0', known: true });
+  // One that could not tell leaves what was known, and one never answered is given up on.
+  updates.look();
+  updates.heard('update unknown');
+  assert.deepEqual(updates.status(), { ...quiet, newer: '1.3.0', known: true });
+  assert.equal(updates.look().checking, true);
+  now += 60_000;
+  assert.equal(updates.status().checking, false);
+  // The app says by itself when it has downloaded one.
+  updates.heard('update ready 1.4.0');
+  assert.equal(updates.status().newer, '1.4.0');
+  said.length = 0;
+
+  assert.deepEqual(updates.install(), { ...quiet, state: 'looking', version: '1.4.0', newer: '1.4.0', known: true });
   assert.deepEqual(said, ['flare0: install the update']);
-  updates.heard('update installing 1.3.0\n');
-  assert.deepEqual(updates.status(), { state: 'installing', version: '1.3.0', error: null });
+  // Nothing is looked for while that is under way.
+  updates.look();
+  assert.deepEqual(said, ['flare0: install the update']);
+  updates.heard('update installing 1.4.0\n');
+  assert.equal(updates.status().state, 'installing');
+  assert.equal(updates.status().version, '1.4.0');
   updates.heard('update failed The update could not be checked.');
-  assert.deepEqual(updates.status(), { state: 'failed', version: '1.3.0', error: 'The update could not be checked.' });
+  assert.deepEqual(updates.status(), { ...quiet, state: 'failed', version: '1.4.0', error: 'The update could not be checked.', newer: '1.4.0', known: true });
+  // Looking again puts that behind.
+  assert.equal(updates.look().state, 'idle');
 
   // Nothing newer.
   const fresh = new Updates({ say: () => {}, now: () => now });
   fresh.install();
   fresh.heard('update none');
-  assert.equal(fresh.status().state, 'none');
+  assert.deepEqual(fresh.status(), { ...quiet, state: 'none', known: true });
   // No answer at all is given up on, where a download is left the time it takes.
   fresh.install();
   now += 3 * 60_000;
@@ -533,5 +559,5 @@ test('an update asked for from a phone is followed by what the Mac app says of i
   fresh.install();
   fresh.heard('update found 1.3.0');
   now += 30 * 60_000;
-  assert.deepEqual(fresh.status(), { state: 'downloading', version: '1.3.0', error: null });
+  assert.deepEqual(fresh.status(), { ...quiet, state: 'downloading', version: '1.3.0', newer: '1.3.0', known: true });
 });

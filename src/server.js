@@ -246,6 +246,7 @@ export function createApp({ service, settings, transfer = null, notices = null, 
       // where flare0 comes back to the same place; a temporary address would be a new one.
       if (a === 'app' && !mac && updates && phone?.lasting) {
         if (!b && method === 'GET') return { version, update: updates.status() };
+        if (b === 'look' && !c && method === 'POST') return { version, update: updates.look() };
         if (b === 'install' && !c && method === 'POST') {
           const busy = service.list().filter((project) => project.busy);
           if (busy.length) throw new HttpError(409, `Claude is still working on ${busy.length === 1 ? busy[0].name : `${busy.length} projects`}. Install the update when it has finished.`);

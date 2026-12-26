@@ -24,6 +24,8 @@ final class Server {
   var onCheckUpdates: (() -> Void)?
   /// Someone using flare0 from their phone asked for the newer flare0 to be installed from there.
   var onInstallUpdate: (() -> Void)?
+  /// The same person asked only whether there is a newer flare0.
+  var onLookForUpdate: (() -> Void)?
   /// The server has something to tell the person: a title, what to say, and where it leads.
   var onNotify: (([String: String]) -> Void)?
   /// Notifications on this Mac were switched on in Settings, so macOS is asked to allow them.
@@ -129,6 +131,7 @@ final class Server {
     if said.contains("flare0: bring the window forward") { onFront?() }
     if said.contains("flare0: check for updates") { onCheckUpdates?() }
     if said.contains("flare0: install the update") { onInstallUpdate?() }
+    if said.contains("flare0: look for an update") { onLookForUpdate?() }
     // A notification comes as one line, which may arrive in pieces.
     unread += said
     var lines = unread.components(separatedBy: "\n")

@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // From a phone the update is installed with nothing to answer here, and what becomes of it
     // is said back to the server for the phone to show.
     server.onInstallUpdate = { [weak self] in self?.updater.install() }
+    server.onLookForUpdate = { [weak self] in self?.updater.look() }
     updater.onAnswer = { [weak self] answer in self?.server.tell("update \(answer)") }
     // Closing for an update was asked for already: it is not the moment to ask about quitting.
     updater.onRestart = { [weak self] in self?.confirmedQuit = true }

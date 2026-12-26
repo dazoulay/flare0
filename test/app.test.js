@@ -258,17 +258,26 @@ test('the Mac app says its version and looks for a newer one when asked, on the 
   // Nor, on a temporary address, the install that needs no window: flare0 would open again
   // at an address the phone does not know.
   assert.equal((await viaDoor('POST', '/api/app/install', undefined, cookie)).status, 404);
+  assert.equal((await viaDoor('POST', '/api/app/look', undefined, cookie)).status, 404);
   assert.deepEqual(asked, ['flare0: check for updates']);
 
   // On the permanent address the phone may have the update installed, and follows what becomes of it.
   env.store.setSetting('phone_hostname', 'flare0.mine.example');
   env.store.setSetting('phone_tunnel', 'tunnel-1');
-  assert.deepEqual((await viaDoor('GET', '/api/app', undefined, cookie)).data, { version: '1.2.3', update: { state: 'idle', version: null, error: null } });
+  const quiet = { state: 'idle', version: null, error: null, newer: null, known: false, checking: false };
+  assert.deepEqual((await viaDoor('GET', '/api/app', undefined, cookie)).data, { version: '1.2.3', update: quiet });
+  // Opening Settings asks the Mac whether there is a newer flare0, to show both numbers.
+  assert.deepEqual((await viaDoor('POST', '/api/app/look', undefined, cookie)).data, { version: '1.2.3', update: { ...quiet, checking: true } });
+  assert.equal(asked.at(-1), 'flare0: look for an update');
+  updates.heard('update available 1.3.0');
+  assert.deepEqual((await viaDoor('GET', '/api/app', undefined, cookie)).data.update, { ...quiet, newer: '1.3.0', known: true });
+  assert.equal((await call('POST', '/api/app/look')).status, 404);
+  assert.equal((await viaDoor('POST', '/api/app/look')).status, 401);
   assert.equal((await viaDoor('POST', '/api/app/update', undefined, cookie)).status, 404);
   assert.equal((await viaDoor('POST', '/api/app/install', undefined, cookie)).data.update.state, 'looking');
   assert.equal(asked.at(-1), 'flare0: install the update');
   updates.heard('update found 1.3.0');
-  assert.deepEqual((await viaDoor('GET', '/api/app', undefined, cookie)).data.update, { state: 'downloading', version: '1.3.0', error: null });
+  assert.deepEqual((await viaDoor('GET', '/api/app', undefined, cookie)).data.update, { ...quiet, state: 'downloading', version: '1.3.0', newer: '1.3.0', known: true });
   updates.heard('update installing 1.3.0');
   assert.equal((await viaDoor('GET', '/api/app', undefined, cookie)).data.update.state, 'installing');
   // The Mac's own window keeps its button and is not given this one.

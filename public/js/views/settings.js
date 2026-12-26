@@ -15,9 +15,10 @@ import { signInAgain } from './welcome.js';
 // The tab last looked at, kept while the page is open.
 let lastTab = null;
 
-// On a phone using the permanent address: a newer flare0 installed from where you are, with
-// nothing to answer on the Mac. flare0 closes for it and opens again at the same address, and
-// this card follows it through and brings the page back.
+// On a phone using the permanent address: whether there is a newer flare0, with both version
+// numbers, and the way to have it installed from where you are, with nothing to answer on the
+// Mac. flare0 closes for it and opens again at the same address, and this card follows it
+// through and brings the page back.
 function updateFromAfar(first) {
   const card = h('section', { class: 'card stack' });
   let timer = null;
@@ -32,33 +33,42 @@ function updateFromAfar(first) {
     if (!info?.update) return again(3000);
     draw(info);
   }
-  async function install(button) {
+  // `path` is '/app/install', or '/app/look' to ask again whether there is a newer one.
+  async function ask(button, path) {
     button.disabled = true;
     try {
-      draw(await api('POST', '/app/install'));
+      draw(await api('POST', path));
     } catch (err) {
       button.disabled = false;
       toast(err.message);
     }
   }
   function draw({ version, update }) {
-    const { state } = update;
+    const { state, newer } = update;
     if (state === 'installing') leaving = true;
-    const waiting = ['looking', 'downloading', 'installing'].includes(state);
-    const said = {
-      looking: 'Looking for a newer flare0…',
-      downloading: `Downloading flare0 ${update.version ?? ''}…`,
-      installing: `Installing flare0 ${update.version ?? ''}. flare0 is closing and will open again by itself. This page comes back in a minute or so.`,
-      none: 'This is the newest flare0.',
-      failed: update.error,
-    }[state];
+    const working = ['looking', 'downloading', 'installing'].includes(state);
+    const named = update.version ? ` ${update.version}` : '';
+    // What to say, and what the button does: 'install', 'look', or nothing while something is under way.
+    let said = 'Your Mac did not say whether there is a newer flare0. You can have it install one if there is.';
+    let offer = 'install';
+    if (state === 'looking') [said, offer] = [named ? `Asking your Mac for flare0${named}…` : 'Looking for a newer flare0…', null];
+    else if (state === 'downloading') [said, offer] = [`Downloading flare0${named}…`, null];
+    else if (state === 'installing') [said, offer] = [`Installing flare0${named}. flare0 is closing and will open again by itself. This page comes back in a minute or so.`, null];
+    else if (state === 'failed') said = update.error;
+    else if (newer) said = `flare0 ${newer} is available. Your Mac has flare0 ${version}.`;
+    else if (update.checking) [said, offer] = ['Looking for a newer flare0…', null];
+    else if (update.known || state === 'none') [said, offer] = [`flare0 ${version} is the newest.`, 'look'];
     card.replaceChildren(
-      h('div', { class: 'row' }, h('h2', {}, 'Updates'), h('span', { class: 'muted' }, `flare0 ${version}`)),
-      h('p', { class: 'muted', role: 'status' }, said ?? (update.version ? `flare0 ${update.version} is ready to install.` : 'Installs a newer flare0 if there is one, with nothing to answer on your Mac.')),
-      waiting ? null : h('p', { class: 'muted' }, 'flare0 closes and opens again, which takes a minute or so. Then you carry on here.'),
-      waiting ? null : h('button', { type: 'button', onclick: (event) => install(event.currentTarget) }, 'Install update and restart'),
+      ...[
+        h('div', { class: 'row' }, h('h2', {}, 'Updates'), h('span', { class: 'muted' }, `flare0 ${version}`)),
+        h('p', { class: 'muted', role: 'status' }, said),
+        offer === 'install' ? h('p', { class: 'muted' }, 'Nothing has to be answered on your Mac. flare0 closes and opens again, which takes a minute or so. Then you carry on here.') : null,
+        offer === 'install' ? h('button', { type: 'button', onclick: (event) => ask(event.currentTarget, '/app/install') }, newer ? `Install flare0 ${newer} and restart` : 'Install update and restart') : null,
+        offer === 'look' ? h('button', { type: 'button', onclick: (event) => ask(event.currentTarget, '/app/look') }, 'Look again') : null,
+      ].filter(Boolean),
     );
-    if (waiting) again(state === 'installing' ? 3000 : 2000);
+    if (working) again(state === 'installing' ? 3000 : 2000);
+    else if (update.checking) again(1000);
   }
   draw(first);
   return card;
@@ -78,8 +88,9 @@ export async function settingsView(my, wanted = null) {
   const { cloudflare, github, ai } = settings;
   // The Mac app's own version, and whether it can look for a newer one.
   const about = app ? await api('GET', '/app').catch(() => null) : null;
-  // A phone on the permanent address may have a newer flare0 installed from where it is.
-  const away = !app && here.permanent ? await api('GET', '/app').catch(() => null) : null;
+  // A phone on the permanent address is told of a newer flare0, and may have it installed from
+  // where it is. Opening Settings is what asks the Mac to look.
+  const away = !app && here.permanent ? await api('POST', '/app/look').catch(() => null) : null;
   if (!nav.isCurrent(my)) return;
 
   const saved = (title) => {

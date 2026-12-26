@@ -15,7 +15,11 @@ final class Updater: NSObject, SPUUpdaterDelegate {
   private var ready: (version: String, install: () -> Void)?
   /// Someone away from this Mac asked for the update to be installed as soon as there is one.
   private var wanted = false
-  /// What became of that: "found 1.2.3", "ready 1.2.3", "installing 1.2.3", "none" or "failed" and why.
+  /// Someone away from this Mac asked only whether there is a newer flare0, and which it found.
+  private var probing = false
+  private var probed: String?
+  /// What became of an install: "found 1.2.3", "installing 1.2.3", "none" or "failed" and why. Of
+  /// a look: "available 1.2.3", "newest" or "unknown". And "ready 1.2.3" for one that is downloaded.
   var onAnswer: ((String) -> Void)?
   /// flare0 is about to close for the update and open again, so nothing should stop to ask.
   var onRestart: (() -> Void)?
@@ -68,6 +72,35 @@ final class Updater: NSObject, SPUUpdaterDelegate {
     if !updater.sessionInProgress { updater.checkForUpdatesInBackground() }
   }
 
+  /// Asked for from a phone: say whether there is a newer flare0, and change nothing.
+  func look() {
+    guard let updater = controller?.updater else { return }
+    if let ready {
+      onAnswer?("ready \(ready.version)")
+      return
+    }
+    // Sparkle does one thing at a time; whatever it is doing now says its own piece when it ends.
+    guard !probing, !updater.sessionInProgress else {
+      if !probing { onAnswer?("unknown") }
+      return
+    }
+    probing = true
+    probed = nil
+    updater.checkForUpdateInformation()
+  }
+
+  /// Starts the install that waited for a look to end. Sparkle takes a moment to put the look
+  /// behind it, and will not start anything until it has.
+  private func startWanted(tries: Int) {
+    guard wanted, !probing, let updater = controller?.updater else { return }
+    if !updater.sessionInProgress {
+      updater.checkForUpdatesInBackground()
+    } else if tries > 0 {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.startWanted(tries: tries - 1) }
+    }
+    // Otherwise something else of Sparkle's is under way, and answers when it ends.
+  }
+
   /// Says again what is waiting, to a server that has only just started.
   func repeatAnswer() {
     if let ready { onAnswer?("ready \(ready.version)") }
@@ -76,7 +109,11 @@ final class Updater: NSObject, SPUUpdaterDelegate {
   // What the updater is doing, said where a run from a terminal can read it.
   func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
     print("Update found: \(item.displayVersionString)")
-    if wanted { onAnswer?("found \(item.displayVersionString)") }
+    if probing {
+      probed = item.displayVersionString
+    } else if wanted {
+      onAnswer?("found \(item.displayVersionString)")
+    }
   }
 
   func updaterDidNotFindUpdate(_ updater: SPUUpdater) {
@@ -105,12 +142,25 @@ final class Updater: NSObject, SPUUpdaterDelegate {
     onRestart?()
   }
 
-  // A look has ended. One asked for from a phone that led to no install is answered here.
+  // A look has ended. One asked for from a phone is answered here, unless it led to an install.
   func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
+    let problem = error as NSError?
+    let nothingNewer = problem?.domain == SUSparkleErrorDomain && problem?.code == Int(SUError.noUpdateError.rawValue)
+    if probing {
+      probing = false
+      if let probed {
+        onAnswer?("available \(probed)")
+      } else {
+        onAnswer?(nothingNewer ? "newest" : "unknown")
+      }
+      probed = nil
+      // An install asked for meanwhile waited for this to end.
+      if wanted { startWanted(tries: 20) }
+      return
+    }
     guard wanted else { return }
     wanted = false
-    let problem = error as NSError?
-    if problem?.domain == SUSparkleErrorDomain, problem?.code == Int(SUError.noUpdateError.rawValue) {
+    if nothingNewer {
       onAnswer?("none")
     } else {
       onAnswer?("failed \(problem?.localizedDescription ?? "This update has to be installed on the Mac itself.")")
