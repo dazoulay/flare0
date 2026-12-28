@@ -187,7 +187,12 @@ function usageOf(message) {
   return [];
 }
 
-export async function runClaude({ exec, cwd, prompt, sessionId = null, apiKey = null, mode = 'build', model = null, effort = null, skills = null, onStep = null, onStart = null, onUsage = null, talk = null, signal = null, timeoutMs = 15 * 60_000 }) {
+// A turn may take as long as it takes: an hour of steady work is still work. Only one that has
+// said nothing at all for this long is given up on, since the owner would otherwise wait for good.
+// Claude writes a line for every step, so a silence this long is not thinking.
+const QUIET_MS = 30 * 60_000;
+
+export async function runClaude({ exec, cwd, prompt, sessionId = null, apiKey = null, mode = 'build', model = null, effort = null, skills = null, onStep = null, onStart = null, onUsage = null, talk = null, signal = null, quietMs = QUIET_MS }) {
   const base = args(mode, model, skills, effort);
   const extras = [];
   // A conversation is resumed whoever is signed in now: one brought in from another flare0 was
@@ -243,7 +248,7 @@ export async function runClaude({ exec, cwd, prompt, sessionId = null, apiKey = 
       result = await exec('claude', resume ? [...base, ...(switching ? ['--allow-account-switch'] : []), '--resume', resume] : base, {
         cwd,
         input: said(prompt) + extras.map(said).join(''),
-        timeoutMs,
+        quietMs,
         signal,
         onStdout,
         feed: (pipe) => (open ? (stdin = pipe) : pipe.end()),
@@ -259,6 +264,9 @@ export async function runClaude({ exec, cwd, prompt, sessionId = null, apiKey = 
     clearTimeout(late);
     // Stopped by its owner: not a failure to retry, and whatever it had written so far stays.
     if (signal?.aborted) throw Object.assign(new Error('Stopped.'), { fatal: true, stopped: true });
+    // Given up on for its silence. Not one to start over in a fresh conversation, which would
+    // only wait as long again without what this one remembers.
+    if (result.quiet) throw Object.assign(new Error(`Claude went quiet for ${Math.round(quietMs / 60_000)} minutes, so flare0 stopped waiting. What it changed so far is kept. Say “carry on” to pick it up.`), { fatal: true });
     return parse(result);
   };
 

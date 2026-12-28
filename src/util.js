@@ -56,8 +56,10 @@ export function command(cmd, args, env = process.env) {
 
 // `signal` ends the command early; the result then carries `aborted: true`. With `feed`, the
 // command's input is left open after `input` and handed over as { write, end }, so more can be
-// said to it while it runs; whoever takes it must end it.
-export function exec(cmd, args, { cwd, env = {}, input, timeoutMs, onStdout, signal, feed } = {}) {
+// said to it while it runs; whoever takes it must end it. `timeoutMs` ends a command that takes
+// longer than that altogether; `quietMs` ends one that has written nothing for that long, however
+// long it has been at work, and the result then carries `quiet: true`.
+export function exec(cmd, args, { cwd, env = {}, input, timeoutMs, quietMs, onStdout, signal, feed } = {}) {
   return new Promise((resolve, reject) => {
     const merged = { ...process.env };
     for (const [key, value] of Object.entries(env)) {
@@ -68,11 +70,26 @@ export function exec(cmd, args, { cwd, env = {}, input, timeoutMs, onStdout, sig
     let stdout = '';
     let stderr = '';
     let timedOut = false;
+    let wentQuiet = false;
+    let quiet = null;
+    const heard = () => {
+      if (!quietMs) return;
+      clearTimeout(quiet);
+      quiet = setTimeout(() => {
+        wentQuiet = true;
+        child.kill('SIGTERM');
+      }, quietMs);
+    };
+    heard();
     child.stdout.on('data', (chunk) => {
+      heard();
       stdout += chunk;
       onStdout?.(String(chunk));
     });
-    child.stderr.on('data', (chunk) => (stderr += chunk));
+    child.stderr.on('data', (chunk) => {
+      heard();
+      stderr += chunk;
+    });
     const timer = timeoutMs
       ? setTimeout(() => {
           timedOut = true;
@@ -84,12 +101,15 @@ export function exec(cmd, args, { cwd, env = {}, input, timeoutMs, onStdout, sig
     else signal?.addEventListener('abort', abort, { once: true });
     child.on('error', (err) => {
       clearTimeout(timer);
+      clearTimeout(quiet);
       reject(err);
     });
     child.on('close', (code) => {
       clearTimeout(timer);
+      clearTimeout(quiet);
       signal?.removeEventListener('abort', abort);
       if (signal?.aborted) resolve({ code: 1, stdout, stderr, aborted: true });
+      else if (wentQuiet) resolve({ code: 1, stdout, stderr: `${stderr}\nNothing was heard from it for ${Math.round(quietMs / 1000)}s`, quiet: true });
       else if (timedOut) resolve({ code: 1, stdout, stderr: `${stderr}\nTimed out after ${Math.round(timeoutMs / 1000)}s` });
       else resolve({ code: code ?? 1, stdout, stderr });
     });

@@ -58,6 +58,29 @@ test('exec stops a command that exceeds its timeout', async () => {
   assert.match(out.stderr, /Timed out/);
 });
 
+test('exec stops a command that has gone quiet, however long one that keeps talking runs', async () => {
+  // Longer at work than the silence allowed, and never silent that long.
+  const busy = await exec(process.execPath, ['-e', 'let n = 0; const t = setInterval(() => { process.stdout.write("."); if (++n === 8) clearInterval(t); }, 60)'], { quietMs: 300 });
+  assert.equal(busy.code, 0);
+  assert.equal(busy.stdout, '........');
+  assert.equal(busy.quiet, undefined);
+  const silent = await exec(process.execPath, ['-e', 'process.stdout.write("one"); setTimeout(() => {}, 10000)'], { quietMs: 150 });
+  assert.equal(silent.code, 1);
+  assert.equal(silent.quiet, true);
+  assert.equal(silent.stdout, 'one');
+  assert.match(silent.stderr, /Nothing was heard/);
+});
+
+test('a turn has no time limit, and one given up on for its silence is not started over', async () => {
+  const calls = [];
+  const quiet = async (cmd, args, options) => (calls.push({ args, options }), { code: 1, stdout: '', stderr: 'Nothing was heard from it for 1800s', quiet: true });
+  await assert.rejects(runClaude({ exec: quiet, cwd: '/p', prompt: 'x', sessionId: 's-1' }), (err) => err.fatal === true && /went quiet for 30 minutes/.test(err.message) && /carry on/.test(err.message));
+  // Once, in the conversation it was in: not again in a fresh one.
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].options.timeoutMs, undefined);
+  assert.equal(calls[0].options.quietMs, 30 * 60_000);
+});
+
 test('estimateCost uses Workers paid usage rates', () => {
   assert.equal(estimateCost({ requests: 1_000_000, cpuMs: 0 }), 0.3);
   assert.equal(estimateCost({ requests: 0, cpuMs: 50_000_000 }), 1);
