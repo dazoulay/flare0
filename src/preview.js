@@ -7,6 +7,17 @@ import { addressIsPublic } from './util.js';
 // made again has the same path and is another folder.
 const folderAt = (dir) => statSync(dir, { throwIfNoEntry: false })?.ino ?? null;
 
+// A port nothing is listening on, for a preview to run on behind its door.
+const anyPort = (host) =>
+  new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once('error', reject);
+    probe.listen(0, host, () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
+  });
+
 const portFree = (port, host) =>
   new Promise((resolve) => {
     const probe = net.createServer();
@@ -36,11 +47,48 @@ const HELPER = `(() => {
 })();`;
 const HELPER_TAG = `<script src="${HELPER_PATH}"></script>`;
 
-// Stands between a public https address and a preview that only knows it is served over plain
-// http. An app that redirects to its own address would send the browser to http://, which a page
-// loaded over https refuses to show in a frame, so those redirects are put back on https. Pages
-// also get the helper above.
-export function frontDoor(port, host = '127.0.0.1') {
+// An app may forbid other sites from showing it in a frame, which is right for the app on the
+// internet and leaves its preview blank: flare0 shows the preview in a frame, and to the browser
+// flare0 is another site. So a preview, and only a preview, does not say it.
+function allowFrame(headers) {
+  delete headers['x-frame-options'];
+  for (const name of ['content-security-policy', 'content-security-policy-report-only']) {
+    if (typeof headers[name] !== 'string') continue;
+    const policies = headers[name].split(',').map((policy) => policy.split(';').filter((rule) => !/^\s*frame-ancestors(\s|$)/i.test(rule)).join(';'));
+    const left = policies.filter((policy) => policy.trim()).join(',');
+    if (left) headers[name] = left;
+    else delete headers[name];
+  }
+}
+
+// Whether what an app answers with lets another site show it in a frame, as flare0 would.
+export function framable(headers) {
+  if (/\b(deny|sameorigin)\b/i.test(headers.get('x-frame-options') ?? '')) return false;
+  const rules = (headers.get('content-security-policy') ?? '').split(/[;,]/).map((rule) => rule.trim().split(/\s+/));
+  return rules.every(([name, ...sources]) => name.toLowerCase() !== 'frame-ancestors' || sources.includes('*'));
+}
+
+// The cookie an app signs someone in with is written for its real address too. Over https, in
+// flare0's frame, the preview is another site's page, and a cookie kept to its own site would
+// never be stored there: it is allowed in the frame, in a jar of its own. Over plain http on this
+// computer a cookie marked for https only is not kept by every browser, so the mark comes off.
+function previewCookie(cookie, secure) {
+  const [pair, ...rest] = cookie.split(';');
+  const is = (pattern) => (part) => pattern.test(part.trim());
+  const kept = rest.filter((part) => !is(/^(secure|partitioned)$/i)(part) && !is(/^samesite\s*=/i)(part));
+  if (secure) return [pair, ...kept, ' Secure', ' SameSite=None', ' Partitioned'].join(';');
+  // These two kinds of name are refused without the mark, so they are left as they are.
+  if (/^\s*__(secure|host)-/i.test(pair)) return cookie;
+  return [pair, ...kept, ...rest.filter(is(/^samesite\s*=\s*(lax|strict)$/i))].join(';');
+}
+
+// Stands between the browser and a preview, at an address of its own. It takes off what would
+// keep the preview out of flare0's frame (see allowFrame and previewCookie) and gives pages the
+// helper above. `secure` is for a public https address, where the preview itself only knows it
+// is served over plain http: an app that redirects to its own address would send the browser to
+// http://, which a page loaded over https refuses to show in a frame, so those redirects are put
+// back on https. `at` and `bind` are the port and address to listen on.
+export function frontDoor(port, host = '127.0.0.1', { secure = true, at = 0, bind = host } = {}) {
   const server = http.createServer((req, res) => {
     if (req.url === HELPER_PATH) return void res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(HELPER);
     const page = req.method === 'GET' && /text\/html/.test(req.headers.accept ?? '');
@@ -49,7 +97,9 @@ export function frontDoor(port, host = '127.0.0.1') {
     if (page) delete asked['accept-encoding'];
     const up = http.request({ host, port, method: req.method, path: req.url, headers: asked }, (answer) => {
       const headers = { ...answer.headers };
-      if (headers.location?.startsWith(`http://${req.headers.host}`)) headers.location = `https${headers.location.slice(4)}`;
+      if (secure && headers.location?.startsWith(`http://${req.headers.host}`)) headers.location = `https${headers.location.slice(4)}`;
+      allowFrame(headers);
+      if (headers['set-cookie']) headers['set-cookie'] = headers['set-cookie'].map((cookie) => previewCookie(cookie, secure));
       if (!page || answer.statusCode !== 200 || !/^text\/html/.test(headers['content-type'] ?? '') || headers['content-encoding']) {
         res.writeHead(answer.statusCode, headers);
         return void answer.pipe(res);
@@ -88,7 +138,9 @@ export function frontDoor(port, host = '127.0.0.1') {
   });
   return new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(0, host, () =>
+    // Never what keeps flare0 itself running.
+    server.unref();
+    server.listen(at, bind, () =>
       resolve({
         port: server.address().port,
         close: () => {
@@ -100,6 +152,8 @@ export function frontDoor(port, host = '127.0.0.1') {
   });
 }
 
+// Where a preview itself listens: on this computer only, behind its doors.
+const INNER = '127.0.0.1';
 const PROBLEM = /✘ \[ERROR\]|\[ERROR\]|Uncaught |\b\w*Error: /;
 const MAX_PROBLEM = 1200;
 const SETTLE_MS = 20_000;
@@ -137,10 +191,18 @@ export class Previews {
     return !!preview && folderAt(preview.dir) !== preview.folder;
   }
 
-  async #port() {
+  // The door a preview is opened through on this computer and its network, at the first port
+  // that is free. The preview itself runs behind it, on a port only this computer can reach.
+  async #door(inner) {
     const taken = new Set([...this.#running.values()].map((preview) => preview.port));
     for (let port = this.basePort; port < this.basePort + 200; port++) {
-      if (!taken.has(port) && (await portFree(port, this.host))) return port;
+      if (taken.has(port) || !(await portFree(port, this.host))) continue;
+      try {
+        return await this.front(inner, INNER, { secure: false, at: port, bind: this.host });
+      } catch (err) {
+        // Taken between looking and asking: the next one is tried.
+        if (err.code !== 'EADDRINUSE') throw err;
+      }
     }
     throw new Error('No free port for a preview');
   }
@@ -167,10 +229,12 @@ export class Previews {
   }
 
   async #start(id, dir) {
-    const preview = { port: await this.#port(), ready: false, url: null, problem: null, handle: null, tunnel: null, door: null, dir, folder: folderAt(dir) };
+    const inner = await anyPort(INNER);
+    const door = await this.#door(inner);
+    const preview = { port: door.port, inner, ready: false, url: null, problem: null, handle: null, tunnel: null, door, shared: null, dir, folder: folderAt(dir) };
     this.#running.set(id, preview);
     try {
-      preview.handle = this.launch('npx', ['--yes', 'wrangler@4', 'dev', '--port', String(preview.port), '--ip', this.host], {
+      preview.handle = this.launch('npx', ['--yes', 'wrangler@4', 'dev', '--port', String(inner), '--ip', INNER], {
         cwd: dir,
         env: { WRANGLER_SEND_METRICS: 'false', CLOUDFLARE_API_TOKEN: undefined },
         onOutput: (text) => {
@@ -185,11 +249,13 @@ export class Previews {
       });
     } catch (err) {
       this.#running.delete(id);
+      door.close();
       throw err;
     }
     preview.handle.exited.then(() => {
       preview.tunnel?.stop();
-      preview.door?.close();
+      preview.shared?.close();
+      preview.door.close();
       if (this.#running.get(id) === preview) this.#running.delete(id);
     });
     return this.status(id);
@@ -198,9 +264,9 @@ export class Previews {
   async #share(preview, attempt = 0) {
     let checking = false;
     try {
-      preview.door ??= await this.front(preview.port, this.host === '0.0.0.0' ? '127.0.0.1' : this.host);
-      if (![...this.#running.values()].includes(preview)) return preview.door.close();
-      const tunnel = this.launch('cloudflared', ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${preview.door.port}`], {
+      preview.shared ??= await this.front(preview.inner, INNER);
+      if (![...this.#running.values()].includes(preview)) return preview.shared.close();
+      const tunnel = this.launch('cloudflared', ['tunnel', '--no-autoupdate', '--url', `http://${INNER}:${preview.shared.port}`], {
         onOutput: (text) => {
           const address = text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/)?.[0];
           if (!address || checking) return;
@@ -233,8 +299,8 @@ export class Previews {
       const tunnel = preview.tunnel;
       preview.tunnel = null;
       tunnel?.stop();
-      preview.door?.close();
-      preview.door = null;
+      preview.shared?.close();
+      preview.shared = null;
       preview.url = null;
     }
   }
@@ -249,7 +315,8 @@ export class Previews {
     const preview = this.#running.get(id);
     this.#running.delete(id);
     preview?.tunnel?.stop();
-    preview?.door?.close();
+    preview?.shared?.close();
+    preview?.door.close();
     preview?.handle?.stop();
   }
 

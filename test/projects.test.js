@@ -494,6 +494,25 @@ test('insights describe the architecture and run the security checks', async (t)
   assert.match(security.checks.find((check) => check.id === 'services').detail, /api\.example\.net/);
 });
 
+test('the live app is asked whether another site may show it in a frame, once for each version', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Gate' });
+  const asked = () => env.state.calls.filter((call) => call.url === project.url).length;
+  assert.deepEqual(await env.service.liveFrame(project.id), { shown: true });
+  // The answer is kept for as long as the same version is live.
+  env.state.liveHeaders = { 'X-Frame-Options': 'SAMEORIGIN', 'Content-Security-Policy': "frame-ancestors 'self'" };
+  assert.deepEqual(await env.service.liveFrame(project.id), { shown: true });
+  assert.equal(asked(), 1);
+  env.service.prompt(project.id, 'Add a sign-in');
+  await env.service.idle();
+  assert.deepEqual(await env.service.liveFrame(project.id), { shown: false });
+  assert.equal(asked(), 2);
+
+  const offline = await makeEnv(t, { connect: false });
+  const unmade = await ready(offline, { name: 'Not yet' });
+  assert.deepEqual(await offline.service.liveFrame(unmade.id), { shown: null }, 'nothing is live to ask');
+});
+
 test('a local preview starts with the project, can be stopped and restarted, and ends on delete', async (t) => {
   const env = await makeEnv(t, { connect: false });
   const project = await ready(env, { name: 'Peek', database: true });

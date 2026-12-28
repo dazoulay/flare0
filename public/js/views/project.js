@@ -725,6 +725,19 @@ export async function projectView(id, my) {
   let framed = null; // the address now in the frame
   let finished = null; // how many runs had finished when the frame last loaded
 
+  // An app can forbid other sites from showing it in a frame. Its preview is made to allow it,
+  // but the live app would show as nothing here, so it is asked, once for each version, and a
+  // note takes the frame's place.
+  const liveShown = new Map();
+  function closedToFrames(url) {
+    const key = `${url} ${project.versions?.live}`;
+    if (!liveShown.has(key)) {
+      liveShown.set(key, null);
+      api('GET', `/projects/${id}/frame`).then(({ shown }) => (liveShown.set(key, shown), nav.isCurrent(my) && project && drawPreview()), () => {});
+    }
+    return liveShown.get(key) === false;
+  }
+
   function drawPreview() {
     // The preview stays beside whichever tab is showing.
     view.classList.toggle('split', project.status === 'ready');
@@ -737,13 +750,14 @@ export async function projectView(id, my) {
     // A secure page may not embed an insecure one; the browser would show nothing.
     const blocked = url && location.protocol === 'https:' && url.startsWith('http:');
     const done = project.runs.filter((entry) => entry.status !== 'running').length;
-    frame.hidden = !url || blocked;
+    const closed = !!url && which === 'live' && closedToFrames(url);
+    frame.hidden = !url || blocked || closed;
     frameNote.hidden = !frame.hidden;
-    frameNote.textContent = blocked ? 'The local preview cannot be shown inside a secure page. Use Open to see it.' : 'The preview is starting…';
+    frameNote.textContent = closed ? 'The live app does not let another site show it inside a page, which protects the people who use it. Use Open to see it.' : blocked ? 'The local preview cannot be shown inside a secure page. Use Open to see it.' : 'The preview is starting…';
     if (!linked || url !== framed) frameAddress.textContent = url ?? '';
     frameOpen.hidden = !url;
     if (url) frameOpen.href = url;
-    if (!url || blocked) return;
+    if (!url || blocked || closed) return;
     if (url !== framed) unlink(), (frame.src = framed = url);
     else if (finished != null && done !== finished) reloadFrame();
     finished = done;

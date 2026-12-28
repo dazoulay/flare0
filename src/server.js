@@ -406,6 +406,7 @@ export function createApp({ service, settings, transfer = null, notices = null, 
           return run;
         }
         if (b && c === 'changes' && method === 'GET') return service.changes(b, url.searchParams.get('run'));
+        if (b && c === 'frame' && method === 'GET') return service.liveFrame(b);
         if (b && c === 'preview' && method === 'PUT') {
           service.dismissPreviewProblem(b);
           return { ok: true };

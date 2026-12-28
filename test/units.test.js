@@ -3,7 +3,7 @@ import { createDecipheriv, createECDH, createPublicKey, createVerify, hkdfSync, 
 import { test } from 'node:test';
 import { createServer } from 'node:http';
 import { runClaude, spoken } from '../src/claude.js';
-import { frontDoor } from '../src/preview.js';
+import { Previews, framable, frontDoor } from '../src/preview.js';
 import { Cloudflare } from '../src/cloudflare.js';
 import { estimateCost } from '../src/costs.js';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -461,6 +461,88 @@ test('a shared preview keeps redirects on https and gives each page the helper f
     door.close();
     app.close();
   }
+});
+
+// An app as one with a sign-in is often written: no other site may show it in a frame, and its
+// cookie is for https and its own site only.
+const guarded = () =>
+  createServer((req, res) => {
+    const safety = { 'x-frame-options': 'SAMEORIGIN', 'content-security-policy': "default-src 'self'; frame-ancestors 'self'" };
+    if (req.url === '/login') return void res.writeHead(200, { ...safety, 'content-type': 'application/json', 'set-cookie': ['sid=1; Path=/; HttpOnly; Secure; SameSite=Lax', '__Host-keep=1; Path=/; Secure; SameSite=Strict'] }).end('{}');
+    if (req.url === '/only') return void res.writeHead(200, { 'content-type': 'text/plain', 'content-security-policy': "frame-ancestors 'none'" }).end('x');
+    if (req.url === '/') return void res.writeHead(302, { ...safety, location: `http://${req.headers.host}/portal` }).end();
+    res.writeHead(200, { ...safety, 'content-type': 'text/html' }).end('<html><head></head><body>sign in</body></html>');
+  });
+
+test('a preview can be shown in flare0\'s frame and signed in to there, whatever the app says of frames and cookies', async () => {
+  const app = guarded();
+  await new Promise((done) => app.listen(0, '127.0.0.1', done));
+  const local = await frontDoor(app.address().port, '127.0.0.1', { secure: false });
+  const shared = await frontDoor(app.address().port);
+  try {
+    for (const door of [local, shared]) {
+      const page = await fetch(`http://127.0.0.1:${door.port}/portal`, { headers: { accept: 'text/html' } });
+      assert.equal(page.headers.get('x-frame-options'), null);
+      assert.equal(page.headers.get('content-security-policy'), "default-src 'self'", 'the rest of what the app asks of the browser is kept');
+      assert.match(await page.text(), /preview\.js/);
+      const only = await fetch(`http://127.0.0.1:${door.port}/only`);
+      assert.equal(only.headers.get('content-security-policy'), null);
+    }
+    // On this computer, over plain http: a cookie marked for https would not be kept by every browser.
+    const here = await fetch(`http://127.0.0.1:${local.port}/login`);
+    assert.deepEqual(here.headers.getSetCookie(), ['sid=1; Path=/; HttpOnly; SameSite=Lax', '__Host-keep=1; Path=/; Secure; SameSite=Strict']);
+    const moved = await fetch(`http://127.0.0.1:${local.port}/`, { redirect: 'manual' });
+    assert.equal(moved.headers.get('location'), `http://127.0.0.1:${local.port}/portal`, 'a redirect stays on http there');
+    // Through the public address the preview is another site's page inside flare0's.
+    const away = await fetch(`http://127.0.0.1:${shared.port}/login`);
+    assert.deepEqual(away.headers.getSetCookie(), ['sid=1; Path=/; HttpOnly; Secure; SameSite=None; Partitioned', '__Host-keep=1; Path=/; Secure; SameSite=None; Partitioned']);
+  } finally {
+    local.close();
+    shared.close();
+    app.close();
+  }
+});
+
+test('every preview is opened through a door of its own, which closes with it', async (t) => {
+  const launched = [];
+  const launch = (cmd, args, options) => {
+    const app = guarded();
+    let stop;
+    const exited = new Promise((done) => (stop = done));
+    app.listen(Number(args[args.indexOf('--port') + 1]), args[args.indexOf('--ip') + 1], () => options.onOutput('Ready on http://localhost'));
+    launched.push(args);
+    return { exited, stop: () => (app.close(), app.closeAllConnections(), stop()) };
+  };
+  const previews = new Previews({ launch, basePort: 28_800 });
+  t.after(() => previews.stopAll());
+  const { port } = await previews.start('p1', process.cwd());
+  const [args] = launched;
+  assert.ok(port >= 28_800 && port < 29_000);
+  assert.equal(args[args.indexOf('--ip') + 1], '127.0.0.1', 'the preview itself is reachable from this computer only');
+  assert.notEqual(Number(args[args.indexOf('--port') + 1]), port);
+  const page = await fetch(`http://127.0.0.1:${port}/portal`, { headers: { accept: 'text/html' } });
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get('x-frame-options'), null);
+  assert.equal(page.headers.get('content-security-policy'), "default-src 'self'");
+  await page.text();
+  // A second preview takes a port of its own.
+  const other = await previews.start('p2', process.cwd());
+  assert.ok(other.port > port);
+  assert.equal((await fetch(`http://127.0.0.1:${other.port}/portal`)).status, 200);
+  previews.stopAll();
+  await assert.rejects(fetch(`http://127.0.0.1:${port}/portal`));
+  await assert.rejects(fetch(`http://127.0.0.1:${other.port}/portal`));
+});
+
+test('an app says by its headers whether another site may show it in a frame', () => {
+  const says = (headers) => framable(new Headers(headers));
+  assert.equal(says({}), true);
+  assert.equal(says({ 'content-security-policy': "default-src 'self'" }), true);
+  assert.equal(says({ 'x-frame-options': 'SAMEORIGIN' }), false);
+  assert.equal(says({ 'x-frame-options': 'deny' }), false);
+  assert.equal(says({ 'content-security-policy': "default-src 'self'; frame-ancestors 'self'" }), false);
+  assert.equal(says({ 'content-security-policy': "frame-ancestors 'none'" }), false);
+  assert.equal(says({ 'content-security-policy': 'frame-ancestors *' }), true);
 });
 
 test('a slash command Claude Code answers by itself ends the run at once', async () => {

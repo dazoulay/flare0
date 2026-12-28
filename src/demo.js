@@ -246,6 +246,8 @@ export function createFakes(root, { delayMs = 0, fresh = false, serve = false } 
         return state.d1.delete(match[1]) ? ok(null) : cfError('Database not found', 404);
       }
     }
+    // A live app, asked for its first page: it answers with the headers a test gives it.
+    if (target.host.endsWith('.workers.dev')) return new Response('<!doctype html>', { headers: { 'Content-Type': 'text/html', ...state.liveHeaders } });
     return cfError(`Unhandled fake request: ${method} ${url}`, 500);
   }
 

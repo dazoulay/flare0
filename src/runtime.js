@@ -30,7 +30,7 @@ export function createRuntime({ dataDir, dbPath, fetch = globalThis.fetch, exec 
   const notices = app && appProgram ? new MacNotices({ store, exec, program: appProgram, say }) : null;
   const health = new Health({ settings, exec });
   const folder = new ProjectsFolder({ store, dataDir, exec, app, home, platform });
-  const service = new ProjectService({ store, settings, dataDir, exec, previews, terminals, terminalOffered: !app, skills, pretend, folder, health, repoPrefix, appDomains, transcriptsRoot, notify: (message) => (notices?.send(message), push.send(message)), log });
+  const service = new ProjectService({ store, settings, dataDir, exec, fetch, previews, terminals, terminalOffered: !app, skills, pretend, folder, health, repoPrefix, appDomains, transcriptsRoot, notify: (message) => (notices?.send(message), push.send(message)), log });
   // `front` brings flare0's own window forward: asked for when a step done in the browser is over.
   const welcome = app ? new Welcome({ store, settings, exec, launch, changed: () => health.reset(), front }) : null;
   // Its way in is made by the web server, which hands it over once it exists.

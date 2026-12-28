@@ -6,6 +6,7 @@ import { BUILD_PROMPT, BUILD_REQUEST, EFFORTS, MODELS, REVIEW_FILE, reviewReques
 import { estimateCost } from './costs.js';
 import * as git from './git.js';
 import { inspectProject } from './inspect.js';
+import { framable } from './preview.js';
 import { D1_PLACEHOLDER, setupFiles, templateFiles } from './templates.js';
 import { added, cloudName, created, describe, dropped, fill, readServices, reused, serviceKey, services } from './services.js';
 import { Terminals } from './terminal.js';
@@ -111,6 +112,7 @@ export class ProjectService {
   #queue = new Map(); // prompts sent while a project was busy, waiting their turn: id -> [{ id, shown, sent }]
   #syncAgain = new Set(); // busy projects that still need saving or deploying once they are free
   #previewsOff = new Set(); // projects whose preview was stopped by hand, so it is not started again unasked
+  #liveFrames = new Map(); // project -> whether the version of it now live lets itself be shown in a frame
   #tasks = new Set();
   #stops = new Map(); // project id -> the switch that ends the reply Claude is working on
   #numbers = new Map(); // commit -> its version number, worked out once
@@ -118,7 +120,7 @@ export class ProjectService {
   #live = new Map(); // run id -> steps taken so far, while Claude is still working
   #sessions = new Map(); // projects with a live session open -> when it opened; its turns and changes are saved when it ends
 
-  constructor({ store, settings, dataDir, exec, previews = null, terminals = null, terminalOffered = true, skills = null, pretend = false, folder = null, health = null, repoPrefix = '', appDomains = [], transcriptsRoot = defaultTranscriptsRoot(), notify = null, log = console.error }) {
+  constructor({ store, settings, dataDir, exec, fetch = globalThis.fetch, previews = null, terminals = null, terminalOffered = true, skills = null, pretend = false, folder = null, health = null, repoPrefix = '', appDomains = [], transcriptsRoot = defaultTranscriptsRoot(), notify = null, log = console.error }) {
     this.notify = notify;
     // The Mac app is for people who do not use a terminal: there, the live session is not shown at all.
     this.terminalOffered = terminalOffered;
@@ -131,6 +133,7 @@ export class ProjectService {
     this.store = store;
     this.settings = settings;
     this.exec = exec;
+    this.fetch = fetch;
     this.previews = previews;
     this.terminals = terminals;
     this.repoPrefix = repoPrefix;
@@ -1374,6 +1377,25 @@ export class ProjectService {
     this.#get(id);
     this.#previewsOff.add(id);
     this.previews?.stop(id);
+  }
+
+  // Whether the live app can be shown in flare0's frame. An app may forbid other sites from
+  // framing it, and a preview is made to allow it, but the live app answers for itself: it is
+  // asked, once for each version put live. `shown` is null while that cannot be told.
+  async liveFrame(id) {
+    const project = this.#get(id);
+    if (!project.url) return { shown: null };
+    const key = `${project.url} ${project.deployed_commit}`;
+    const known = this.#liveFrames.get(id);
+    if (known?.key === key) return { shown: known.shown };
+    try {
+      const answer = await this.fetch(project.url, { signal: AbortSignal.timeout(8000) });
+      await answer.body?.cancel();
+      this.#liveFrames.set(id, { key, shown: framable(answer.headers) });
+    } catch {
+      return { shown: null };
+    }
+    return { shown: this.#liveFrames.get(id).shown };
   }
 
   // What the Architecture, Security and Costs tabs show: read from the code and from Cloudflare.
