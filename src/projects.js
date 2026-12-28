@@ -10,6 +10,7 @@ import { D1_PLACEHOLDER, setupFiles, templateFiles } from './templates.js';
 import { Terminals } from './terminal.js';
 import { defaultTranscriptsRoot, readTurns } from './transcript.js';
 import { HttpError, slugify, tail } from './util.js';
+import { WAYS, skillCommands, waysOffered } from './ways.js';
 
 const STATS_DAYS = 30;
 const MAX_PROMPT = 20_000;
@@ -106,12 +107,16 @@ export class ProjectService {
   #live = new Map(); // run id -> steps taken so far, while Claude is still working
   #sessions = new Map(); // projects with a live session open -> when it opened; its turns and changes are saved when it ends
 
-  constructor({ store, settings, dataDir, exec, previews = null, terminals = null, terminalOffered = true, skills = null, folder = null, health = null, repoPrefix = '', appDomains = [], transcriptsRoot = defaultTranscriptsRoot(), notify = null, log = console.error }) {
+  constructor({ store, settings, dataDir, exec, previews = null, terminals = null, terminalOffered = true, skills = null, pretend = false, folder = null, health = null, repoPrefix = '', appDomains = [], transcriptsRoot = defaultTranscriptsRoot(), notify = null, log = console.error }) {
     this.notify = notify;
     // The Mac app is for people who do not use a terminal: there, the live session is not shown at all.
     this.terminalOffered = terminalOffered;
     // A folder of skills that goes with every turn, and whose setup every new project starts with.
     this.skills = skills;
+    // The skills in it that the owner can start by name, and whether Claude is only pretended
+    // here, where every way of working is shown without being there.
+    this.skillCommands = skillCommands(skills);
+    this.pretend = pretend;
     this.store = store;
     this.settings = settings;
     this.exec = exec;
@@ -822,6 +827,24 @@ export class ProjectService {
     await this.#exclude(dir, '.flare0/');
     const history = (await git.log(this.exec, dir).catch(() => [])).slice(0, 30).map((version) => `- ${version.title}`).join('\n');
     return this.#start(project, 'Review the architecture', reviewRequest(history), 'build');
+  }
+
+  // The ways of working offered beside the message box: see ways.js.
+  ways() {
+    return waysOffered(this.skillCommands, this.pretend);
+  }
+
+  // Starts one of them. `about` is what the owner said it is about, where it asks. It is shown in
+  // the chat by its own name, and reaches Claude as the slash command that starts its skill.
+  way(id, wayId, about) {
+    const way = WAYS.find((each) => each.id === wayId);
+    const command = way?.skill ? (this.skillCommands[way.skill] ?? (this.pretend ? `mattpocock-skills:${way.skill}` : null)) : null;
+    if (!way || (way.skill && !command)) throw new HttpError(404, 'That way of working is not available here');
+    if (!way.skill) return this.review(id);
+    about = String(about ?? '').trim();
+    if (way.needs && !about) throw new HttpError(400, way.ask);
+    const { text } = this.#checkPrompt(id, about ? `${way.title}: ${about}` : way.title);
+    return this.#submit(id, text, `/${command}${about ? ` ${about}` : ''}`);
   }
 
   // The page the last review left, and when: served shut in a sandbox, since Claude wrote it.

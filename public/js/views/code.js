@@ -90,7 +90,8 @@ async function fileSheet(projectId, path, files) {
     buttons.forEach((button, index) => button.setAttribute('aria-pressed', String(index === at)));
     shown.replaceChildren(ways[at][1]());
   };
-  body.replaceChildren(ways.length > 1 ? h('div', { class: 'segmented', role: 'group', 'aria-label': 'How to show this file' }, buttons) : null, shown);
+  // Only what is there is put in: the page's own way would write "null" where the buttons are not.
+  body.replaceChildren(...(ways.length > 1 ? [h('div', { class: 'segmented', role: 'group', 'aria-label': 'How to show this file' }, buttons)] : []), shown);
   show(0);
 }
 

@@ -94,7 +94,7 @@ if (demo) {
   delete process.env.FLARE0_WRANGLER;
   dataDir = mkdtempSync(join(tmpdir(), 'flare0-demo-'));
   const fakes = createFakes(dataDir, { delayMs: 1500, fresh: shell, serve: true });
-  runtime = createRuntime({ dataDir, fetch: fakes.fetch, exec: fakes.exec, launch: fakes.launch, repoPrefix, app: shell, appProgram: shell ? 'flare0-app' : null, home: dataDir, phoneConfirm: async () => true, version });
+  runtime = createRuntime({ dataDir, fetch: fakes.fetch, exec: fakes.exec, launch: fakes.launch, repoPrefix, app: shell, appProgram: shell ? 'flare0-app' : null, home: dataDir, phoneConfirm: async () => true, pretend: true, version });
   // The pretend Mac app starts with nothing connected, so its welcome has something to do.
   if (!shell) {
     await runtime.settings.saveCloudflare({ token: 'demo-token' });

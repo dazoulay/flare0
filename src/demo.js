@@ -316,7 +316,8 @@ export function createFakes(root, { delayMs = 0, fresh = false, serve = false } 
         writeFileSync(join(options.cwd, '.flare0/review.html'), DEMO_REVIEW);
       }
       const questions = state.claudeAsks ?? (planning ? DEMO_QUESTIONS : reviewing ? DEMO_REVIEW_QUESTIONS : null);
-      const text = questions ? 'I am waiting for your answers.' : `Done: ${options.input}`;
+      // A way of working arrives as the slash command of its skill, which the pretend Claude has not got.
+      const text = questions ? 'I am waiting for your answers.' : options.input.startsWith('/') ? 'In this pretend flare0 I only say what would happen: the real Claude would start on that now, and ask you what it needs to know.' : `Done: ${options.input}`;
       const file = join(options.cwd, planning ? 'GLOSSARY.md' : 'NOTES.md');
       // It says which model it is and how much it is holding, as the real one does: a little
       // more every turn of a conversation.

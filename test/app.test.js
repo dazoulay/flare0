@@ -612,3 +612,16 @@ test('look around starts a pretend flare0 that knows the way back, and stops wit
   look.stop();
   await until(async () => !(await fetch(url).then(() => true, () => false)), 'the pretend flare0 to stop');
 });
+
+test('the ways of working are listed for the message box, and one is started over the web', async (t) => {
+  const { env, call } = await serveApp(t, { connect: true });
+  // No skills in this flare0, so the review is what there is.
+  assert.deepEqual((await call('GET', '/api/ways')).data.map((way) => way.id), ['review']);
+  const project = env.service.create({ name: 'Guided' });
+  await env.service.idle();
+  const started = await call('POST', `/api/projects/${project.id}/ways`, { way: 'review' });
+  assert.equal(started.status, 202);
+  assert.equal(started.data.prompt, 'Review the architecture');
+  await env.service.idle();
+  assert.equal((await call('POST', `/api/projects/${project.id}/ways`, { way: 'wayfinder', about: 'A big move' })).status, 404);
+});

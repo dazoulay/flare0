@@ -16,7 +16,7 @@ import { exec as realExec, launch as realLaunch } from './util.js';
 
 // `app` is true inside the Mac app, which adds the welcome and phone access; `keychain` is then the
 // program that keeps its secrets.
-export function createRuntime({ dataDir, dbPath, fetch = globalThis.fetch, exec = realExec, launch = realLaunch, previewHost, sharePreviews = false, liveSessions = true, appDomains = [], repoPrefix = '', transcriptsRoot, log, app = false, appProgram = null, platform = process.platform, skills = null, keychain = null, home, phoneConfirm, front = () => {}, say, version = null }) {
+export function createRuntime({ dataDir, dbPath, fetch = globalThis.fetch, exec = realExec, launch = realLaunch, previewHost, sharePreviews = false, liveSessions = true, appDomains = [], repoPrefix = '', transcriptsRoot, log, app = false, appProgram = null, platform = process.platform, skills = null, pretend = false, keychain = null, home, phoneConfirm, front = () => {}, say, version = null }) {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   // The database keeps its old file name where one from before the rename is already there.
   const store = new Store(dbPath ?? (existsSync(join(dataDir, 'appflare.db')) ? join(dataDir, 'appflare.db') : join(dataDir, 'flare0.db')));
@@ -30,7 +30,7 @@ export function createRuntime({ dataDir, dbPath, fetch = globalThis.fetch, exec 
   const notices = app && appProgram ? new MacNotices({ store, exec, program: appProgram, say }) : null;
   const health = new Health({ settings, exec });
   const folder = new ProjectsFolder({ store, dataDir, exec, app, home, platform });
-  const service = new ProjectService({ store, settings, dataDir, exec, previews, terminals, terminalOffered: !app, skills, folder, health, repoPrefix, appDomains, transcriptsRoot, notify: (message) => (notices?.send(message), push.send(message)), log });
+  const service = new ProjectService({ store, settings, dataDir, exec, previews, terminals, terminalOffered: !app, skills, pretend, folder, health, repoPrefix, appDomains, transcriptsRoot, notify: (message) => (notices?.send(message), push.send(message)), log });
   // `front` brings flare0's own window forward: asked for when a step done in the browser is over.
   const welcome = app ? new Welcome({ store, settings, exec, launch, changed: () => health.reset(), front }) : null;
   // Its way in is made by the web server, which hands it over once it exists.

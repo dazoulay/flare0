@@ -1342,3 +1342,40 @@ test('the model a project uses can be changed, and the next message runs on it',
   assert.equal(env.service.setModel(project.id, '').model, null);
   assert.throws(() => env.service.setModel(project.id, 'gpt'), { status: 400 });
 });
+
+test('a way of working is started by name: shown in plain words, sent as the slash command of its skill', async (t) => {
+  const skills = mkdtempSync(join(tmpdir(), 'flare0-skills-'));
+  t.after(() => rmSync(skills, { recursive: true, force: true }));
+  mkdirSync(join(skills, '.claude-plugin'), { recursive: true });
+  mkdirSync(join(skills, 'skills/engineering/setup-matt-pocock-skills'), { recursive: true });
+  for (const name of ['domain.md', 'issue-tracker-local.md']) writeFileSync(join(skills, 'skills/engineering/setup-matt-pocock-skills', name), `# Seed ${name}\n`);
+  writeFileSync(join(skills, '.claude-plugin/plugin.json'), JSON.stringify({ name: 'mattpocock-skills', skills: ['./skills/engineering/wayfinder', './skills/engineering/grill-with-docs', './skills/productivity/wait-what', '../../etc'] }));
+  const env = await makeEnv(t, { skills });
+  // Only what the app carries is offered, beside the review, which needs no skill.
+  assert.deepEqual(env.service.ways().map((way) => way.id), ['grill', 'wayfinder', 'review', 'again']);
+  const [grill] = env.service.ways();
+  assert.deepEqual(Object.keys(grill), ['id', 'title', 'does', 'more', 'ask', 'needs']);
+  const project = await ready(env, { name: 'Guided' });
+  const sent = () => env.state.execs.findLast((call) => call.cmd === 'claude').input;
+
+  const run = await env.service.way(project.id, 'wayfinder', '  Move the shop to a new checkout ');
+  assert.equal(run.prompt, 'Wayfinder: Move the shop to a new checkout');
+  await env.service.idle();
+  assert.equal(sent(), '/mattpocock-skills:wayfinder Move the shop to a new checkout');
+  // One that needs nothing said starts as it is.
+  assert.equal((await env.service.way(project.id, 'again')).prompt, 'Say that again');
+  await env.service.idle();
+  assert.equal(sent(), '/mattpocock-skills:wait-what');
+  // The review is flare0's own.
+  assert.equal((await env.service.way(project.id, 'review')).prompt, 'Review the architecture');
+  await env.service.idle();
+  assert.match(sent(), /^Review this project's architecture/);
+
+  await assert.rejects(async () => env.service.way(project.id, 'grill', '  '), { status: 400 });
+  await assert.rejects(async () => env.service.way(project.id, 'research', 'Stripe fees'), { status: 404 });
+  await assert.rejects(async () => env.service.way(project.id, 'nothing', 'x'), { status: 404 });
+
+  // Without the skills only the review is left; where Claude is pretended, all of them show.
+  const bare = await makeEnv(t);
+  assert.deepEqual(bare.service.ways().map((way) => way.id), ['review']);
+});

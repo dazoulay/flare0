@@ -311,6 +311,16 @@ ul.notes ul.notes { margin-top: 0.3rem; }
 .suggest li[aria-selected='true'], .suggest li:hover { background: color-mix(in srgb, var(--accent) 18%, var(--surface)); }
 .v { margin-right: 0.45rem; padding: 0.05rem 0.4rem; border-radius: 0.5rem; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); font-size: 0.72rem; font-weight: 700; }
 .dock.dropping { outline: 2px dashed var(--accent); outline-offset: -2px; }
+/* While Claude's questions wait, the message box steps aside. What is left of it is a small way
+   back, at the foot of the page and no longer floating over it. */
+.dock .reopen { display: none; }
+.dock.asking { position: static; padding: 0; border: 0; border-radius: 0; background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; }
+.dock.asking > .composer, .dock.asking > .under, .dock.asking > .attached, .dock.asking > .suggest, .dock.asking > .grip { display: none; }
+.dock.asking .reopen { display: block; align-self: center; min-height: 2.2rem; padding: 0 0.9rem; }
+#view:has(> .dock.asking:not([hidden])) { padding-bottom: calc(1.5rem + var(--bottom)); }
+#view:has(> .dock.asking:not([hidden])) ~ #toast { bottom: calc(1rem + var(--bottom)); }
+/* The questions stop just under the bar at the top when the chat is brought to them. */
+.ask { scroll-margin-top: calc(var(--bar, 0px) + var(--banner, 0px) + 0.75rem); }
 .composer { display: flex; align-items: flex-end; gap: 0.4rem; }
 /* Two lines tall unless the top edge of the bar has been dragged; then as tall as it was left. */
 .composer textarea { flex: 1; height: var(--composer, 4.4rem); min-height: 3rem; max-height: 60dvh; padding: 0.75rem 0.4rem; border: 0; background: transparent; resize: none; }
@@ -329,6 +339,16 @@ ul.notes ul.notes { margin-top: 0.3rem; }
 button.meter { min-height: 1.75rem; margin: -0.15rem 0 -0.2rem; padding: 0 0.6rem; justify-content: flex-start; gap: 0.4rem; border: 0; background: transparent; color: var(--muted); font-size: 0.78rem; font-weight: 600; white-space: nowrap; overflow: hidden; }
 button.meter:hover { color: var(--text); background: transparent; }
 .meter .sep { opacity: 0.6; }
+/* The line it sits on, shared with the way in to the ways of working. */
+.under { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-width: 0; }
+.under button.meter { flex: 0 1 auto; min-width: 0; }
+button.ways { flex: none; min-height: 1.75rem; margin: -0.15rem 0 -0.2rem; padding: 0 0.6rem; border: 0; background: transparent; color: var(--accent); font-size: 0.78rem; font-weight: 600; white-space: nowrap; }
+button.ways:hover { background: transparent; text-decoration: underline; }
+/* A way of working in the list: its name, and under it what it does, in as many lines as that takes. */
+button.pick.way { padding: 0.7rem 0.95rem; flex-direction: column; align-items: flex-start; justify-content: center; gap: 0.15rem; }
+button.pick.way .name { max-width: 100%; }
+button.pick.way .muted { flex: initial; white-space: normal; font-size: 0.85rem; line-height: 1.35; }
+.fine { font-size: 0.8rem; }
 .meter .full { color: var(--warn, #e0a840); }
 .meter .gauge { flex: none; width: 2.6rem; height: 0.3rem; margin-left: 0.15rem; border-radius: 1rem; background: var(--line); overflow: hidden; }
 .meter .gauge span { display: block; height: 100%; border-radius: 1rem; background: var(--accent); }
@@ -546,6 +566,7 @@ button.file { width: 100%; min-height: 2.5rem; justify-content: flex-start; padd
   body.with-side:has(#view.split) { position: relative; box-sizing: border-box; width: calc(var(--side) + var(--chat)); height: 100dvh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
   body.with-side #view.split ~ .grip.chat { display: block; left: calc(var(--side) + var(--chat)); width: 0.5rem; margin-left: -0.1rem; }
   body.with-side #view.split .dock { left: calc(var(--side) + 0.75rem); right: auto; width: calc(var(--chat) - 1.5rem); margin: 0; }
+  body.with-side #view.split .dock.asking { width: auto; }
   body.with-side #view.split ~ #toast { left: calc(var(--side) + 1rem); right: auto; width: calc(var(--chat) - 2rem); }
   body.with-side #view.split .preview-pane { position: fixed; inset: 0.75rem 0.75rem 0.75rem calc(var(--side) + var(--chat)); display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 1.6rem; background: var(--surface); overflow: hidden; }
   .preview-pane .bar { gap: 0.5rem; padding: 0.6rem 0.8rem; border-bottom: 1px solid var(--line); }

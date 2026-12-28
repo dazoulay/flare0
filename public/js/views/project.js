@@ -15,6 +15,7 @@ import { askedList, questionCard } from './questions.js';
 import { securityPanel } from './security.js';
 import { takeOverCard } from './takeover.js';
 import { versionsPanel } from './versions.js';
+import { waysSheet } from './ways.js';
 
 // The views behind the Code and Hosting tabs, in the order they are offered.
 const CODE_VIEWS = [['vers', 'Versions'], ['code', 'Files'], ['arch', 'Architecture'], ['safe', 'Security']];
@@ -249,6 +250,7 @@ export async function projectView(id, my) {
     event.preventDefault();
     dock.classList.remove('dropping');
     if (tab !== 'chat') showTab('chat');
+    if (dock.classList.contains('asking')) openPrompt(false);
     addFiles([...event.dataTransfer.files]);
   };
   // Typing "/" at the start of a message offers Claude's slash commands, "@" anywhere offers this
@@ -376,7 +378,9 @@ export async function projectView(id, my) {
     const parts = [model, effort, context].filter(Boolean);
     if (parts.join() === metered) return;
     metered = parts.join();
-    meter.replaceChildren(
+    // `swap` leaves out what is not there, where the page's own way would write "null" in its place.
+    swap(
+      meter,
       h('span', {}, model),
       h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'),
       h('span', {}, effort),
@@ -386,7 +390,48 @@ export async function projectView(id, my) {
     );
     meter.setAttribute('aria-label', `${parts.join(', ')}. Change the model or the effort.`);
   };
-  const dock = h('div', { class: 'dock' }, composerGrip(input), problem, build, attached, menu, composer, meter);
+  // Beside it, for whoever wants it: the ways of working that are started on purpose, such as a
+  // grilling or a review of the architecture, each explained before it starts.
+  const ways = h(
+    'button',
+    {
+      class: 'ways',
+      type: 'button',
+      onclick: () =>
+        waysSheet({
+          planning: project.phase === 'plan',
+          typed: input.value.trim(),
+          start: async (way, about) => {
+            if (!(await run('POST', '/ways', { way: way.id, about }))) return false;
+            // What was typed has gone with it.
+            if (way.ask) input.value = '';
+            showTab('chat');
+            return true;
+          },
+        }),
+    },
+    'Ways to work',
+  );
+  const under = h('div', { class: 'under' }, meter, ways);
+  // While Claude's questions wait for an answer the message box steps aside, so the questions
+  // have the screen; this brings it back for whoever would rather say something else.
+  let promptOpenFor = null; // the turn whose questions the message box was brought back over
+  const lastTurn = () => project?.runs.findLast((entry) => entry.kind === 'prompt' || entry.kind === 'plan') ?? null;
+  const openPrompt = (focus = true) => {
+    promptOpenFor = lastTurn()?.id ?? null;
+    drawDock();
+    if (focus) input.focus();
+  };
+  const reopen = h('button', { class: 'linkish reopen', type: 'button', onclick: () => openPrompt() }, 'Open prompt');
+  const dock = h('div', { class: 'dock' }, composerGrip(input), problem, build, attached, menu, composer, under, reopen);
+  // The questions waiting for an answer, if there are any: only those are drawn as a form.
+  const questions = () => (tab === 'chat' ? thread.querySelector('form.ask') : null);
+  function drawDock() {
+    dock.classList.toggle('asking', !!questions() && promptOpenFor !== lastTurn()?.id);
+  }
+  // Where the chat comes to rest: at the top of Claude's questions when they are what comes
+  // next, so they are read from their beginning, and otherwise at the newest message.
+  const rest = () => (questions() ? questions().scrollIntoView({ block: 'start' }) : scrollPage('end'));
 
   let headDrawn = ''; // what the header and the tabs last showed, so they are only redrawn on a change
   let tabsDrawn = '';
@@ -578,7 +623,8 @@ export async function projectView(id, my) {
     dock.hidden = !panel.hidden;
     input.placeholder = placeholder();
     send.disabled = project.status !== 'ready' || (tab === 'live' && !project.liveSession.available);
-    if (tab === 'chat') scrollPage('end');
+    drawDock();
+    if (tab === 'chat') rest();
     else if (tab === 'live') {
       scrollPage(0);
       startButton.hidden = !project.liveSession.available;
@@ -804,22 +850,28 @@ export async function projectView(id, my) {
       keep(`queued:${entry.id}`, () => h('div', { class: 'bubble user queued' }, h('span', { class: 'queued-note' }, 'Queued', h('button', { class: 'linkish', type: 'button', 'aria-label': 'Remove this queued message', onclick: () => run('DELETE', `/queue?id=${entry.id}`) }, '✕')), entry.prompt)),
     );
     // Under the conversation, so it is at hand on a phone, where there is no preview beside it.
+    // While Claude's questions wait, Build sits under them in the page instead of floating over
+    // it, where a thumb on its way to an answer could press it by mistake.
+    const asked = lastTurn();
+    const quizzed = planning && !!asked && asked.status === 'success' && (asked.activity ?? []).some((step) => step.kind === 'ask') && tools.pending(asked);
+    const buildOffer = quizzed ? keep('build-offer', () => h('div', { class: 'offer' }, h('span', { class: 'muted' }, 'Ready before the questions are done? Claude takes its recommended answers for the rest.'), h('button', { class: 'small primary', type: 'button', onclick: startBuild }, 'Build it'))) : null;
     const offer = deployLabel() && !project.busy ? keep(`offer:${deployLabel()}:${!!project.url}`, () => h('div', { class: 'offer' }, h('span', { class: 'muted' }, project.url ? 'The live app is behind these changes.' : 'Not on the internet yet.'), h('button', { class: 'small primary', type: 'button', onclick: () => tools.deploy() }, deployLabel()))) : null;
-    swap(thread, project.runs.flatMap((entry, index, runs) => runElements(entry, index, runs, tools, keep)), waiting, offer);
+    swap(thread, project.runs.flatMap((entry, index, runs) => runElements(entry, index, runs, tools, keep)), buildOffer, waiting, offer);
     kept = next;
     if (fresh) sayChanges();
     drawProblem();
     const drawn = (deployLabel() ?? '') + project.runs.map((entry) => entry.id + entry.status + (entry.activity ?? []).filter((step) => step.kind === 'you').length).join() + (project.queued ?? []).map((entry) => entry.id).join();
+    drawDock();
     if (drawn !== shown && tab === 'chat') {
-      scrollPage('end');
+      rest();
       // Once more when the page has settled: the header's room and the bar's height are only
       // measured after this drawing, and would leave the newest message partly under the bar.
-      requestAnimationFrame(() => requestAnimationFrame(() => nav.isCurrent(my) && tab === 'chat' && scrollPage('end')));
+      requestAnimationFrame(() => requestAnimationFrame(() => nav.isCurrent(my) && tab === 'chat' && rest()));
     }
     shown = drawn;
 
     send.disabled = !ready || (tab === 'live' && !project.liveSession.available);
-    build.hidden = !planning;
+    build.hidden = !planning || quizzed;
     build.disabled = project.busy;
     input.placeholder = placeholder();
     drawMeter();
@@ -891,7 +943,10 @@ export async function projectView(id, my) {
     );
   }
 
-  build.addEventListener('click', async () => (await run('POST', '/build')) && showTab('chat'));
+  async function startBuild() {
+    if (await run('POST', '/build')) showTab('chat');
+  }
+  build.addEventListener('click', startBuild);
   composer.addEventListener('submit', async (event) => {
     event.preventDefault();
     // Files sent with nothing typed still need a question to go with them.

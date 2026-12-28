@@ -132,15 +132,19 @@ cp "$here/wrangler/package.json" "$here/wrangler/package-lock.json" "$tools/wran
 # Built for Intel Macs, which the app does not run on.
 rm -rf "$tools/wrangler/node_modules/@cloudflare/workerd-darwin-64" "$tools/wrangler/node_modules/@esbuild/darwin-x64" "$tools/wrangler/node_modules/@img"/*-x64
 
-# The engineering skills Claude works by, as a Claude Code plugin. Only the ones that work without
-# running commands go in, since nothing in flare0 runs commands: the rest (test-first development,
-# code review, pull requests, triage and the like) would only send Claude after tools it lacks.
+# The skills Claude works by, as a Claude Code plugin. Only the ones that work without running
+# commands go in, since nothing in flare0 runs commands: the rest (test-first development, code
+# review, pull requests, triage and the like) would only send Claude after tools it lacks. The ones
+# the owner starts by name are offered under "Ways to work" beside the message box.
 skills="$resources/skills"
 rm -rf "$cache/unpack-skills"
 mkdir -p "$cache/unpack-skills" "$skills/.claude-plugin" "$skills/skills/engineering" "$skills/skills/productivity"
 tar -xzf "$cache/skills-$SKILLS_VERSION.tar.gz" -C "$cache/unpack-skills" --strip-components 1
-for skill in engineering/codebase-design engineering/diagnosing-bugs engineering/domain-modeling engineering/grill-with-docs \
-  engineering/improve-codebase-architecture engineering/research engineering/setup-matt-pocock-skills productivity/grilling; do
+bundled="engineering/codebase-design engineering/diagnosing-bugs engineering/domain-modeling engineering/grill-with-docs
+  engineering/improve-codebase-architecture engineering/prototype engineering/research engineering/setup-matt-pocock-skills
+  engineering/to-spec engineering/to-tickets engineering/wayfinder
+  productivity/grill-me productivity/grilling productivity/to-questionnaire productivity/wait-what"
+for skill in $bundled; do
   cp -R "$cache/unpack-skills/skills/$skill" "$skills/skills/$skill"
 done
 cp "$cache/unpack-skills/LICENSE" "$skills/LICENSE"
@@ -154,14 +158,7 @@ cat > "$skills/.claude-plugin/plugin.json" <<EOF
   "repository": "https://github.com/mattpocock/skills",
   "license": "MIT",
   "skills": [
-    "./skills/engineering/codebase-design",
-    "./skills/engineering/diagnosing-bugs",
-    "./skills/engineering/domain-modeling",
-    "./skills/engineering/grill-with-docs",
-    "./skills/engineering/improve-codebase-architecture",
-    "./skills/engineering/research",
-    "./skills/engineering/setup-matt-pocock-skills",
-    "./skills/productivity/grilling"
+$(for skill in $bundled; do printf '    "./skills/%s",\n' "$skill"; done | sed '$ s/,$//')
   ]
 }
 EOF

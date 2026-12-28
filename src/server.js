@@ -268,6 +268,7 @@ export function createApp({ service, settings, transfer = null, notices = null, 
       }
 
       if (a === 'commands' && !b && method === 'GET') return service.commands();
+      if (a === 'ways' && !b && method === 'GET') return service.ways();
       if (a === 'settings') {
         if (method === 'GET' && !b) return settings.summary();
         if (method === 'PUT' && b === 'defaults' && !c) {
@@ -305,6 +306,12 @@ export function createApp({ service, settings, transfer = null, notices = null, 
         if (b && c === 'prompts' && method === 'POST') {
           const body = await readJson(req, MAX_UPLOAD);
           const run = body.files?.length ? await service.promptWithFiles(b, body.prompt, body.files) : service.prompt(b, body.prompt);
+          res.statusCode = 202;
+          return run;
+        }
+        if (b && c === 'ways' && method === 'POST') {
+          const body = await readJson(req);
+          const run = await service.way(b, body.way, body.about);
           res.statusCode = 202;
           return run;
         }
