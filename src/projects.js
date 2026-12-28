@@ -7,7 +7,7 @@ import { estimateCost } from './costs.js';
 import * as git from './git.js';
 import { inspectProject } from './inspect.js';
 import { D1_PLACEHOLDER, setupFiles, templateFiles } from './templates.js';
-import { added, cloudName, created, describe, dropped, fill, readServices, serviceKey, services } from './services.js';
+import { added, cloudName, created, describe, dropped, fill, readServices, reused, serviceKey, services } from './services.js';
 import { Terminals } from './terminal.js';
 import { defaultTranscriptsRoot, folderName, readTurns } from './transcript.js';
 import { HttpError, slugify, tail } from './util.js';
@@ -544,6 +544,8 @@ export class ProjectService {
       const before = await readFile(file, 'utf8');
       let toml = before;
       const say = (service, name) => store.finishRun(store.createRun(id, 'cloud').id, 'success', created(service, name));
+      // Names found taken on the account by something that is not this app's, to try the next.
+      const passed = [];
       for (let want, turns = 0; turns++ < 40 && (want = services(toml).find((service) => service.pending)); ) {
         const mine = store.listResources(id);
         const names = mine.filter((resource) => resource.type === want.kind).map((resource) => resource.name);
@@ -557,11 +559,25 @@ export class ProjectService {
         const used = services(toml).map((service) => service.id);
         let have = mine.find((resource) => resource.type === want.kind && !used.includes(resource.cf_id));
         if (!have) {
-          const name = cloudName(slug, want, names);
-          const made = await this.#create(conn, want.kind, name);
-          store.addResource(id, want.kind, made, name);
-          say(want, name);
-          have = { cf_id: made };
+          const name = cloudName(slug, want, [...names, ...passed.filter((taken) => taken.kind === want.kind).map((taken) => taken.name)]);
+          try {
+            const made = await this.#create(conn, want.kind, name);
+            store.addResource(id, want.kind, made, name);
+            say(want, name);
+            have = { cf_id: made };
+          } catch (err) {
+            // One of that name is on the account already, made by hand or by this project when
+            // flare0 kept no note of it. A second one would start empty and leave what the app
+            // has stored behind, so the app is given the one that is there. It stays the
+            // owner's: not noted as made by flare0, and so not deleted with the project.
+            const there = /already exists/i.test(err.message) ? await (want.kind === 'd1' ? conn.cf.findD1(name) : conn.cf.findKv(name)).catch(() => null) : null;
+            if (!there) throw err;
+            passed.push({ kind: want.kind, name });
+            // Unless it is plainly something else's: bound elsewhere in this app, or made for another project here.
+            if (used.includes(there) || store.listProjects().some((other) => store.listResources(other.id).some((resource) => resource.cf_id === there))) continue;
+            store.finishRun(store.createRun(id, 'cloud').id, 'success', reused(want, name));
+            have = { cf_id: there };
+          }
         }
         toml = fill(toml, want, have.cf_id);
       }

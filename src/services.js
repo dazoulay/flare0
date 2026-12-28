@@ -134,6 +134,8 @@ export function dropped(service, resources = []) {
 }
 
 export const created = (service, name) => `Created ${article(service.kind)} on your Cloudflare account, called ${name}.`;
+// One of that name was there already, so nothing was made: the app is given that one, with what is in it.
+export const reused = (service, name) => `Your Cloudflare account already had ${article(service.kind)} called ${name}, so the app uses that one. What is stored in it is kept.`;
 
 const CODE = /\.(js|mjs|ts)$/;
 const MAX_FILES = 200;

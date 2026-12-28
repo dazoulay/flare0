@@ -1635,3 +1635,116 @@ test('a project that was moved is found again where the owner points, with its c
   assert.ok(call.args.includes('--resume'));
   assert.equal(env.service.detail(project.id).runs.some((run) => run.status === 'error'), false);
 });
+
+test('a live project whose whole projects folder was removed says so everywhere and comes back whole', async (t) => {
+  const env = await makeEnv(t);
+  // A projects folder in a place nobody meant, as two paths run together once left it.
+  const odd = join(env.dataDir, 'Desktop', 'automatch.flare0projects~', 'Desktop');
+  env.store.setSetting('projects_dir', odd);
+  const project = await ready(env, { name: '180-app', database: true });
+  const dir = env.service.dir(project);
+  assert.equal(dir, join(odd, '180-app'));
+  env.state.claudeEdits = true;
+  for (const ask of ['Add a notes page', 'Change the header', 'Add a footer']) {
+    env.service.prompt(project.id, ask);
+    await env.service.idle();
+  }
+  env.service.deploy(project.id);
+  await env.service.idle();
+  const before = env.service.detail(project.id);
+  const versions = (await env.service.versions(project.id)).length;
+  assert.ok(before.url && before.preview && !before.undeployed && !before.unsaved);
+
+  // The folder goes, with everything above it up to the Desktop.
+  rmSync(join(env.dataDir, 'Desktop', 'automatch.flare0projects~'), { recursive: true, force: true });
+  const gone = env.service.detail(project.id);
+  assert.deepEqual(gone.folder, { lost: 'gone', github: true, signedIn: true });
+  assert.equal(gone.preview, null);
+  assert.equal(gone.url, before.url, 'what is live stays live');
+  for (const ask of [() => env.service.versions(project.id), () => env.service.files(project.id), () => env.service.changes(project.id, before.runs.findLast((run) => run.kind === 'prompt').id), () => env.service.insights(project.id)]) {
+    await assert.rejects(async () => ask(), { status: 409, message: /folder is missing/ });
+  }
+  assert.throws(() => env.service.prompt(project.id, 'The running app reported this error. Find the cause and fix it.'), { status: 409, message: /folder is missing/ });
+  assert.throws(() => env.service.deploy(project.id), { status: 409 });
+  assert.throws(() => env.service.startPreview(project.id), { status: 409 });
+  assert.equal(existsSync(dir), false, 'nothing made a half-empty folder meanwhile');
+
+  await env.service.mend(project.id, { how: 'github' });
+  await env.service.idle();
+  await new Promise((done) => setTimeout(done, 20));
+  const back = env.service.detail(project.id);
+  assert.equal(back.folder, null);
+  assert.ok(back.preview);
+  assert.equal(env.state.launches.at(-1).cwd, dir);
+  assert.equal((await env.service.versions(project.id)).length, versions);
+  assert.deepEqual([back.unsaved, back.undeployed], [false, false]);
+  assert.match(readFileSync(join(dir, 'NOTES.md'), 'utf8'), /Add a footer/);
+  assert.match(readFileSync(join(dir, 'wrangler.toml'), 'utf8'), /database_id/);
+
+  // And it carries on as before: Claude works in it, and it goes live again.
+  env.service.prompt(project.id, 'Carry on');
+  await env.service.idle();
+  env.service.deploy(project.id);
+  await env.service.idle();
+  const after = env.service.detail(project.id);
+  assert.equal(after.runs.filter((run) => run.status === 'error').length, 0);
+  assert.equal(after.undeployed, false);
+});
+
+test('a database or store of the name already on the account is used, with what is in it, and never deleted', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: '180-app' });
+  const toml = readFileSync(join(env.service.dir(project), 'wrangler.toml'), 'utf8');
+  const blank = '00000000-0000-0000-0000-000000000000';
+  // Made by hand on Cloudflare, or by an earlier go that left no note: flare0 knows of neither.
+  env.state.d1.set('11111111-2222-3333-4444-555555555555', '180-app');
+  env.state.d1.set('99999999-2222-3333-4444-555555555555', '180-app-old');
+  (env.state.kv ??= new Set()).add('abcdefabcdefabcdefabcdefabcdef12');
+  (env.state.kvTitles ??= new Map()).set('abcdefabcdefabcdefabcdefabcdef12', '180-app');
+  env.state.claudeWrites = { 'wrangler.toml': `${toml}\n[[d1_databases]]\nbinding = "DB"\ndatabase_name = "180-app"\ndatabase_id = "${blank}"\n\n[[d1_databases]]\nbinding = "LOGS"\ndatabase_name = "logs"\ndatabase_id = "${blank}"\n\n[[kv_namespaces]]\nbinding = "KV"\n` };
+  env.service.prompt(project.id, 'Keep what I enter');
+  await env.service.idle();
+  env.state.claudeWrites = {};
+  env.service.deploy(project.id);
+  await env.service.idle();
+
+  const detail = env.service.detail(project.id);
+  assert.deepEqual([detail.runs.at(-1).kind, detail.runs.at(-1).status], ['deploy', 'success']);
+  const live = remoteFile(env, '180-app', 'wrangler.toml');
+  assert.match(live, /binding = "DB"\ndatabase_name = "180-app"\ndatabase_id = "11111111-2222-3333-4444-555555555555"/);
+  assert.match(live, /binding = "KV"\nid = "abcdefabcdefabcdefabcdefabcdef12"/);
+  // The second database is not given the same one: it gets one of its own.
+  const logs = detail.resources.find((resource) => resource.type === 'd1');
+  assert.equal(logs.name, '180-app-logs');
+  assert.match(live, new RegExp(`binding = "LOGS"\\ndatabase_name = "logs"\\ndatabase_id = "${logs.cf_id}"`));
+  assert.deepEqual(detail.resources.map((resource) => [resource.type, resource.name]), [['worker', '180-app'], ['d1', '180-app-logs']]);
+  const said = detail.runs.filter((run) => run.kind === 'cloud').map((run) => run.output);
+  assert.ok(said.includes('Your Cloudflare account already had a database called 180-app, so the app uses that one. What is stored in it is kept.'));
+  assert.ok(said.includes('Your Cloudflare account already had a key-value store called 180-app, so the app uses that one. What is stored in it is kept.'));
+  assert.ok(said.includes('Created a database on your Cloudflare account, called 180-app-logs.'));
+  const { services } = (await env.service.insights(project.id)).architecture;
+  assert.deepEqual(services.map((service) => [service.binding, service.state]), [['DB', 'yours'], ['LOGS', 'made'], ['KV', 'yours']]);
+
+  // Deleting the project takes what flare0 made, and leaves what was the owner's.
+  await env.service.delete(project.id);
+  assert.equal(env.state.d1.has('11111111-2222-3333-4444-555555555555'), true);
+  assert.equal(env.state.kv.has('abcdefabcdefabcdefabcdefabcdef12'), true);
+  assert.equal(env.state.d1.has(logs.cf_id), false);
+});
+
+test('a name that is taken and cannot be looked up still fails in Cloudflare\'s words', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Ledger' });
+  const toml = readFileSync(join(env.service.dir(project), 'wrangler.toml'), 'utf8');
+  env.state.d1.set('11111111-2222-3333-4444-555555555555', 'ledger');
+  env.state.claudeWrites = { 'wrangler.toml': `${toml}\n[[d1_databases]]\nbinding = "DB"\ndatabase_name = "ledger"\n` };
+  env.state.fail.stores = true;
+  env.service.prompt(project.id, 'Keep what I enter');
+  await env.service.idle();
+  env.state.claudeWrites = {};
+  env.service.deploy(project.id);
+  await env.service.idle();
+  const last = env.service.detail(project.id).runs.at(-1);
+  assert.deepEqual([last.kind, last.status], ['deploy', 'error']);
+  assert.match(last.output, /Database with name: 'ledger' already exists/);
+});

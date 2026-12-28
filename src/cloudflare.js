@@ -164,6 +164,26 @@ export class Cloudflare {
     }
   }
 
+  // What is already on the account under a name, as its id, or null when nothing is. Asked a
+  // page at a time, and matched on the whole name: Cloudflare's own search matches part of one.
+  async #named(path, name, pick) {
+    for (let page = 1; page <= 20; page++) {
+      const found = (await this.request('GET', `${this.#account}${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`)) ?? [];
+      const match = found.find((entry) => pick(entry).name === name);
+      if (match) return pick(match).id;
+      if (found.length < 100) break;
+    }
+    return null;
+  }
+
+  findD1(name) {
+    return this.#named(`/d1/database?name=${encodeURIComponent(name)}`, name, (database) => ({ name: database.name, id: database.uuid }));
+  }
+
+  findKv(title) {
+    return this.#named('/storage/kv/namespaces', title, (store) => ({ name: store.title, id: store.id }));
+  }
+
   hasKv(id) {
     return this.#has(`${this.#account}/storage/kv/namespaces/${encodeURIComponent(id)}`);
   }

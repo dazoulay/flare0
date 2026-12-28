@@ -204,10 +204,15 @@ export function createFakes(root, { delayMs = 0, fresh = false, serve = false } 
       // Key-value stores and file storage, made for an app that asks for them.
       if (path.endsWith('/storage/kv/namespaces') && method === 'POST') {
         if (state.fail.createKv) return cfError(state.fail.createKv, 403, 10000);
+        if ([...(state.kvTitles ?? new Map())].some(([id, title]) => state.kv?.has(id) && title === body.title)) return cfError('a namespace with this account ID and title already exists', 400, 10014);
         const id = randomUUID().replace(/-/g, '');
         (state.kv ??= new Set()).add(id);
         (state.kvTitles ??= new Map()).set(id, body.title);
         return ok({ id, title: body.title });
+      }
+      if (path.endsWith('/storage/kv/namespaces') && method === 'GET') {
+        if (state.fail.stores) return cfError('Authentication error', 403, 10000);
+        return ok([...(state.kvTitles ?? new Map())].filter(([id]) => state.kv?.has(id)).map(([id, title]) => ({ id, title })));
       }
       if ((match = path.match(/\/storage\/kv\/namespaces\/([^/]+)$/)) && method === 'DELETE') {
         return (state.kv ?? new Set()).delete(match[1]) ? ok(null) : cfError('namespace not found', 404, 10013);
@@ -226,7 +231,13 @@ export function createFakes(root, { delayMs = 0, fresh = false, serve = false } 
         if ((state.r2Full ?? []).includes(match[1])) return cfError('The bucket you tried to delete is not empty.', 409, 10008);
         return (state.r2 ?? new Set()).delete(match[1]) ? ok(null) : cfError('The specified bucket does not exist.', 404, 10006);
       }
+      if (path.endsWith('/d1/database') && method === 'GET') {
+        if (state.fail.stores) return cfError('Authentication error', 403, 10000);
+        // As Cloudflare searches: by part of the name.
+        return ok([...state.d1].filter(([, name]) => name.includes(target.searchParams.get('name') ?? '')).map(([uuid, name]) => ({ uuid, name })));
+      }
       if (path.endsWith('/d1/database') && method === 'POST') {
+        if ([...state.d1.values()].includes(body.name)) return cfError(`Database with name: '${body.name}' already exists`, 400, 7502);
         const uuid = randomUUID();
         state.d1.set(uuid, body.name);
         return ok({ uuid, name: body.name });
