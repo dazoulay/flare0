@@ -1,6 +1,6 @@
 import { renderScreen } from '../ansi.js';
 import { api } from '../api.js';
-import { announce, glyph, h, openSheet, scrollPage, setTitle, sheet, swap, toast, view } from '../dom.js';
+import { announce, glyph, h, openSheet, returnKey, scrollPage, setTitle, sheet, swap, toast, view } from '../dom.js';
 import { markdown } from '../markdown.js';
 import { markSeen, recent } from '../home.js';
 import { nav } from '../nav.js';
@@ -203,8 +203,8 @@ export async function projectView(id, my) {
   // Focusable, so it can be scrolled and read with the keyboard alone.
   const terminal = h('div', { class: 'term', role: 'region', 'aria-label': 'Live session screen', tabindex: '0' }, history, screen);
   const input = h('textarea', { name: 'prompt', rows: 2, 'aria-label': 'Message to Claude', 'aria-autocomplete': 'list', 'aria-controls': 'suggestions', 'aria-describedby': 'prompt-hint' });
-  const hint = h('span', { id: 'prompt-hint', class: 'sr' }, 'Type a slash for commands, an at sign to point at a file of this project, or a percent sign to mention another project. Return starts a new line; Command and Return sends.');
-  const send = h('button', { class: 'primary', type: 'submit', disabled: true, title: 'Send (Command and Return)', 'aria-keyshortcuts': 'Meta+Enter Control+Enter' }, 'Send');
+  const hint = h('span', { id: 'prompt-hint', class: 'sr' }, 'Type a slash for commands, an at sign to point at a file of this project, or a percent sign to mention another project. Return sends; Command and Return starts a new line. On a touch keyboard Return starts a new line, and the Send button sends.');
+  const send = h('button', { class: 'primary', type: 'submit', disabled: true, title: 'Send (Return)', 'aria-keyshortcuts': 'Enter' }, 'Send');
   // Files to show Claude with the next prompt: chosen with the button, dropped on the page or pasted.
   let files = [];
   const picker = h('input', { type: 'file', multiple: true, hidden: true });
@@ -348,14 +348,9 @@ export async function projectView(id, my) {
   input.addEventListener('input', suggest);
   input.addEventListener('blur', () => setTimeout(closeMenu, 150));
   input.addEventListener('keydown', (event) => {
-    // Return alone starts a new line. With Command held (Control on other keyboards) it sends.
-    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault();
-      closeMenu();
-      if (!send.disabled) composer.requestSubmit();
-      return;
-    }
-    if (!offered.length) return;
+    // With suggestions open, Return alone picks one. Otherwise it is the key that sends: see returnKey.
+    const held = event.metaKey || event.ctrlKey;
+    if (!offered.length || (event.key === 'Enter' && held)) return void returnKey(event, input, () => (closeMenu(), send.disabled || composer.requestSubmit()));
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') chosen = (chosen + (event.key === 'ArrowDown' ? 1 : offered.length - 1)) % offered.length;
     else if (event.key === 'Enter' || event.key === 'Tab') pick(offered[chosen]);
     else if (event.key === 'Escape') closeMenu();

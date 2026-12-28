@@ -3,7 +3,7 @@
 // the architecture and so on), each said in plain words, and starts the one that is picked.
 
 import { api } from '../api.js';
-import { h, openSheet, sheet } from '../dom.js';
+import { h, openSheet, returnKey, sheet } from '../dom.js';
 
 // The same on every project, so it is asked for once.
 let offered = null;
@@ -54,10 +54,8 @@ export async function waysSheet({ planning = false, typed = '', start }) {
       if (await start(way, said)) sheet.close();
       else go.disabled = false;
     });
-    // Command and Return starts it, as it sends a message.
-    about?.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) (event.preventDefault(), form.requestSubmit());
-    });
+    // Return starts it, as it sends a message.
+    about?.addEventListener('keydown', (event) => returnKey(event, about, () => form.requestSubmit()));
     openSheet(form);
   }
 

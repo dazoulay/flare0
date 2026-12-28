@@ -292,8 +292,11 @@ test('claude reports errors, a missing CLI, and accepts array output', async () 
   await assert.rejects(runClaude({ exec: garbage.exec, cwd: '/p', prompt: 'x' }), /Claude Code failed: not json/);
 
   const missing = claudeExec([Object.assign(new Error('spawn claude ENOENT'), { code: 'ENOENT' })]);
-  await assert.rejects(runClaude({ exec: missing.exec, cwd: '/p', prompt: 'x', sessionId: 's' }), /CLI not found/);
+  await assert.rejects(runClaude({ exec: missing.exec, cwd: process.cwd(), prompt: 'x', sessionId: 's' }), /CLI not found/);
   assert.equal(missing.calls.length, 1);
+  // The same answer from the system when the folder to run in has gone is said as what it is.
+  const nowhere = claudeExec([Object.assign(new Error('spawn claude ENOENT'), { code: 'ENOENT' })]);
+  await assert.rejects(runClaude({ exec: nowhere.exec, cwd: '/no/such/folder', prompt: 'x' }), { message: /folder is missing/, fatal: true });
 
   const array = claudeExec([{ code: 0, stdout: JSON.stringify([{ type: 'system' }, { type: 'result', result: 'ok', session_id: 's-9' }]), stderr: '' }]);
   assert.deepEqual(await runClaude({ exec: array.exec, cwd: '/p', prompt: 'x' }), { text: 'ok', sessionId: 's-9' });

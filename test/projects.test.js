@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -1210,6 +1210,8 @@ test('new projects are made in the chosen folder, and the ones already made stay
   assert.deepEqual(env.folder.status(), { path: join(env.dataDir, 'projects'), suggested: join(env.dataDir, 'projects'), chosen: false, choose: env.folder.canChoose, home: env.dataDir });
 
   assert.throws(() => env.folder.set('apps'), { status: 400 });
+  assert.throws(() => env.folder.set(`${join(env.dataDir, 'automatch.flare0projects')}~/Desktop`), { status: 400, message: /two paths run together/ });
+  assert.equal(existsSync(`${join(env.dataDir, 'automatch.flare0projects')}~`), false);
   assert.throws(() => env.folder.set(join(before.dir, 'README.md')), { status: 400 });
   // A path from the home folder is read the way people write it.
   assert.equal(env.folder.set('~/Desktop/flare0').path, join(env.dataDir, 'Desktop', 'flare0'));
@@ -1480,10 +1482,15 @@ test('a project whose folder has gone runs nothing in an empty one, and is broug
   await env.service.idle();
   const dir = env.service.dir(project);
   const saved = remoteLog(env, 'shop').length;
+  assert.ok(env.service.detail(project.id).preview);
   rmSync(dir, { recursive: true, force: true });
 
   // The project says what is wrong and what can be done, and nothing is tried in the meantime.
-  assert.deepEqual(env.service.detail(project.id).folder, { lost: 'gone', github: true, signedIn: true });
+  // Its preview is ended: left running, it could only report that its files are missing.
+  const gone = env.service.detail(project.id);
+  assert.deepEqual(gone.folder, { lost: 'gone', github: true, signedIn: true });
+  assert.equal(gone.preview, null);
+  assert.deepEqual(env.state.launches.map((launch) => !!launch.stopped), [true]);
   assert.throws(() => env.service.prompt(project.id, 'Carry on'), { status: 409, message: /folder is missing/ });
   await assert.rejects(env.service.promptWithFiles(project.id, 'Look', [{ name: 'a.png', data: Buffer.from('png').toString('base64') }]), { status: 409 });
   await assert.rejects(env.service.versions(project.id), { status: 409 });
@@ -1496,6 +1503,8 @@ test('a project whose folder has gone runs nothing in an empty one, and is broug
   await env.service.idle();
   const back = env.service.detail(project.id);
   assert.equal(back.folder, null);
+  assert.ok(back.preview, 'a new preview runs in the folder that was put back');
+  assert.equal(env.state.launches.length, 2);
   assert.match(readFileSync(join(dir, 'NOTES.md'), 'utf8'), /Add a notes page/);
   assert.equal(remoteLog(env, 'shop').length, saved);
   assert.deepEqual([back.runs.at(-1).kind, back.runs.at(-1).status], ['mend', 'success']);
@@ -1513,6 +1522,25 @@ test('a project whose folder has gone runs nothing in an empty one, and is broug
   await env.service.idle();
   assert.doesNotMatch(env.state.execs.findLast((call) => call.cmd === 'claude').input, /folder had gone missing/);
   assert.equal(env.service.detail(project.id).runs.some((run) => run.status === 'error'), false);
+});
+
+test('a preview whose folder was replaced under it is started again in the new one', async (t) => {
+  const env = await makeEnv(t, { connect: false });
+  const project = await ready(env, { name: 'Peek' });
+  const dir = env.service.dir(project);
+  assert.ok(env.service.detail(project.id).preview);
+  // Put back by hand, or by a restore: the same path, and another folder.
+  cpSync(dir, `${dir}-copy`, { recursive: true });
+  rmSync(dir, { recursive: true, force: true });
+  renameSync(`${dir}-copy`, dir);
+  const after = env.service.detail(project.id);
+  assert.equal(after.folder, null);
+  await new Promise((done) => setTimeout(done, 20));
+  assert.deepEqual(env.state.launches.map((launch) => !!launch.stopped), [true, false]);
+  assert.equal(env.state.launches[1].cwd, dir);
+  // One that is where it was is left alone.
+  env.service.detail(project.id);
+  assert.equal(env.state.launches.length, 2);
 });
 
 test('a folder that lost its saved versions keeps its files, starts again and takes up the empty repository made for it', async (t) => {

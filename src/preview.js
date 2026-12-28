@@ -1,6 +1,11 @@
 import http from 'node:http';
 import net from 'node:net';
+import { statSync } from 'node:fs';
 import { addressIsPublic } from './util.js';
+
+// Which folder a path leads to just now: null when there is none. A folder that was removed and
+// made again has the same path and is another folder.
+const folderAt = (dir) => statSync(dir, { throwIfNoEntry: false })?.ino ?? null;
 
 const portFree = (port, host) =>
   new Promise((resolve) => {
@@ -124,6 +129,14 @@ export class Previews {
     return preview ? { port: preview.port, ready: preview.ready, url: preview.url, problem: preview.problem } : null;
   }
 
+  // Whether a running preview's folder has gone, or been replaced, since it started. Wrangler
+  // keeps hold of the folder it was started in, so from then on it can only say that its files
+  // are missing, even once the folder is back.
+  adrift(id) {
+    const preview = this.#running.get(id);
+    return !!preview && folderAt(preview.dir) !== preview.folder;
+  }
+
   async #port() {
     const taken = new Set([...this.#running.values()].map((preview) => preview.port));
     for (let port = this.basePort; port < this.basePort + 200; port++) {
@@ -154,7 +167,7 @@ export class Previews {
   }
 
   async #start(id, dir) {
-    const preview = { port: await this.#port(), ready: false, url: null, problem: null, handle: null, tunnel: null, door: null };
+    const preview = { port: await this.#port(), ready: false, url: null, problem: null, handle: null, tunnel: null, door: null, dir, folder: folderAt(dir) };
     this.#running.set(id, preview);
     try {
       preview.handle = this.launch('npx', ['--yes', 'wrangler@4', 'dev', '--port', String(preview.port), '--ip', this.host], {

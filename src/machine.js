@@ -158,6 +158,8 @@ export class ProjectsFolder {
     path = String(path ?? '').trim();
     if (path === '~' || path.startsWith('~/')) path = join(this.home, path.slice(1));
     if (!path || !isAbsolute(path)) throw new HttpError(400, 'Give the whole path of a folder, such as ~/Desktop/flare0');
+    // Two paths run together, as when a file is dropped on the field: the folder it names would be made, in a place nobody meant.
+    if (path.includes('~/')) throw new HttpError(400, 'That looks like two paths run together: it has a ~ in the middle. Clear the field and type the folder again, or choose it.');
     path = resolve(path);
     try {
       mkdirSync(path, { recursive: true });

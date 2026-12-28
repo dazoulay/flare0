@@ -168,3 +168,19 @@ export const backHeader = (title) =>
   h('div', { class: 'row' }, h('a', { class: 'back', href: '#inbox', 'aria-label': 'Back to the inbox' }, '‹'), h('h1', { class: 'grow title' }, title));
 
 export const stat = (value, label, tone = '') => h('div', { class: 'stat' }, h('b', { class: tone }, value), h('span', {}, label));
+
+// What Return does in a box for a message. Alone it sends; with Command held (Control on other
+// keyboards) it starts a new line, as Shift and Return does by itself. A touch keyboard has no
+// Command key, so there Return keeps starting a new line and the button sends; with a keyboard
+// attached, Command and Return sends. Says whether it took the key.
+export function returnKey(event, field, send) {
+  if (event.key !== 'Enter' || event.isComposing || event.shiftKey || event.altKey) return false;
+  const held = event.metaKey || event.ctrlKey;
+  const touch = matchMedia('(pointer: coarse)').matches;
+  if (touch && !held) return false;
+  event.preventDefault();
+  if (touch || !held) return send(), true;
+  field.setRangeText('\n', field.selectionStart, field.selectionEnd, 'end');
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  return true;
+}

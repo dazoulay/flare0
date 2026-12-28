@@ -253,7 +253,11 @@ export class ProjectService {
   }
 
   #keepPreview(project) {
-    if (project.status !== 'ready' || this.#lost(project) || this.#previewsOff.has(project.id) || !this.previews || this.previews.status(project.id)) return;
+    if (project.status !== 'ready' || !this.previews) return;
+    // One left running in a folder that went from under it is ended: it would only go on saying
+    // that its files are missing, and offering to have Claude fix that.
+    if (this.previews.adrift(project.id)) this.previews.stop(project.id);
+    if (this.#lost(project) || this.#previewsOff.has(project.id) || this.previews.status(project.id)) return;
     this.previews.start(project.id, this.dir(project)).catch((err) => this.log(err));
   }
 
@@ -1056,6 +1060,8 @@ export class ProjectService {
     // Claude files its conversations by folder, so they go along to where the folder is now.
     await cp(join(this.transcriptsRoot, folderName(was)), join(this.transcriptsRoot, folderName(path)), { recursive: true, force: false }).catch(() => {});
     store.updateProject(id, { dir: path });
+    // A preview still running is running in the folder that was left.
+    this.previews?.stop(id);
     store.finishRun(store.createRun(id, 'mend').id, 'success', `This project's folder was not where flare0 left it. It now uses the folder you pointed to: ${path}`);
     this.#background(id, () => this.#sync(id));
     this.#keepPreview(store.getProject(id));

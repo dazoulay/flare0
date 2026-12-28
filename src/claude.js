@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { PLACEHOLDER } from './services.js';
 
 // Skills are written for a programmer at a terminal. This says how one is followed here, where
@@ -270,6 +271,8 @@ export async function runClaude({ exec, cwd, prompt, sessionId = null, apiKey = 
       });
     } catch (err) {
       if (err.code !== 'ENOENT') throw err;
+      // The same answer comes back when the folder to run in is not there, which is not Claude's doing.
+      if (cwd && !existsSync(cwd)) throw Object.assign(new Error('This project\'s folder is missing on this computer. Open its chat and choose how to bring it back.'), { fatal: true });
       const missing = new Error('Claude Code CLI not found. Install it and run "claude" once to sign in.');
       missing.fatal = true;
       throw missing;
