@@ -255,6 +255,10 @@ test('the Mac app says its version and looks for a newer one when asked, on the 
   const cookie = { Cookie: entered.headers.get('set-cookie').split(';')[0] };
   assert.equal((await viaDoor('GET', '/api/app', undefined, cookie)).status, 404);
   assert.equal((await viaDoor('POST', '/api/app/update', undefined, cookie)).status, 404);
+  // Every answer to a signed-in phone says which flare0 gave it, which is how a page left open
+  // across an update learns it is behind. Someone not signed in is not told.
+  assert.equal((await viaDoor('GET', '/api/projects', undefined, cookie)).headers.get('x-flare0-version'), '1.2.3');
+  assert.equal((await viaDoor('GET', '/api/session')).headers.get('x-flare0-version'), null);
   // Nor, on a temporary address, the install that needs no window: flare0 would open again
   // at an address the phone does not know.
   assert.equal((await viaDoor('POST', '/api/app/install', undefined, cookie)).status, 404);

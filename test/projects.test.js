@@ -1379,3 +1379,95 @@ test('a way of working is started by name: shown in plain words, sent as the sla
   const bare = await makeEnv(t);
   assert.deepEqual(bare.service.ways().map((way) => way.id), ['review']);
 });
+
+test('what Claude adds on Cloudflare is said in the chat, made when the app goes live and listed in Architecture', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Album' });
+  assert.deepEqual((await env.service.insights(project.id)).architecture.services, []);
+  const toml = readFileSync(join(env.service.dir(project), 'wrangler.toml'), 'utf8');
+  const blank = '00000000-0000-0000-0000-000000000000';
+
+  // Claude writes what the app needs into its settings, with a stand-in where an id goes.
+  env.state.claudeWrites = {
+    'wrangler.toml': `${toml}\n[[d1_databases]]\nbinding = "DB"\ndatabase_name = "album"\ndatabase_id = "${blank}"\n\n[[kv_namespaces]]\nbinding = "KV"\n\n[[r2_buckets]]\nbinding = "FILES"\nbucket_name = "album-files"\n\n[ai]\nbinding = "AI"\n`,
+    'src/index.js': 'export default { fetch: (request, env) => env.AI.run("@cf/meta/llama", {}, { gateway: { id: "default" } }) };\n',
+  };
+  env.service.prompt(project.id, 'Keep the pictures and describe them');
+  await env.service.idle();
+  let detail = env.service.detail(project.id);
+  const said = () => detail.runs.filter((run) => run.kind === 'cloud').map((run) => run.output);
+  assert.equal(said().filter((text) => text.startsWith('This app now uses')).length, 5);
+  assert.match(said().join('\n'), /This app now uses a database \(Cloudflare D1\)\. flare0 creates it on your Cloudflare account when the app goes live/);
+  assert.match(said().join('\n'), /This app now uses AI models \(Workers AI\)\. Nothing to create/);
+  assert.match(said().join('\n'), /This app now uses an AI Gateway \(Cloudflare AI Gateway\)\. Cloudflare creates it/);
+
+  // Going live makes the three that have to exist, each said as it is made, and binds them.
+  env.state.claudeWrites = {};
+  env.service.deploy(project.id);
+  await env.service.idle();
+  detail = env.service.detail(project.id);
+  assert.deepEqual(detail.resources.map((r) => [r.type, r.name]), [['worker', 'album'], ['d1', 'album'], ['kv', 'album'], ['r2', 'album-files']]);
+  const made = Object.fromEntries(detail.resources.map((r) => [r.type, r.cf_id]));
+  assert.ok(env.state.d1.has(made.d1));
+  assert.ok(env.state.kv.has(made.kv));
+  assert.ok(env.state.r2.has('album-files'));
+  const live = remoteFile(env, 'album', 'wrangler.toml');
+  assert.match(live, new RegExp(`database_id = "${made.d1}"`));
+  assert.match(live, new RegExp(`binding = "KV"\\nid = "${made.kv}"`));
+  assert.doesNotMatch(live, new RegExp(blank));
+  assert.deepEqual(said().filter((text) => text.startsWith('Created')), ['Created a database on your Cloudflare account, called album.', 'Created a key-value store on your Cloudflare account, called album.', 'Created file storage on your Cloudflare account, called album-files.']);
+  assert.equal(detail.runs.at(-1).kind, 'deploy');
+  assert.equal(detail.runs.at(-1).status, 'success');
+
+  const { services } = (await env.service.insights(project.id)).architecture;
+  assert.deepEqual(services.map((service) => [service.title, service.state]), [['Database', 'made'], ['Key-value store', 'made'], ['File storage', 'made'], ['AI models', 'none'], ['AI Gateway', 'cloudflare']]);
+  assert.match(services[0].status, /flare0 created it on your Cloudflare account, called album/);
+
+  // Going live again makes nothing twice, and taking a service out is said too.
+  env.service.deploy(project.id);
+  await env.service.idle();
+  assert.equal(env.state.d1.size, 1);
+  env.state.claudeWrites = { 'wrangler.toml': live.replace(/\n\[ai\]\nbinding = "AI"\n/, '\n') };
+  env.service.prompt(project.id, 'No more AI');
+  await env.service.idle();
+  detail = env.service.detail(project.id);
+  assert.equal(said().at(-1), 'This app no longer uses AI models (Workers AI).');
+
+  // Deleting the project takes what flare0 made with it; file storage that still holds files stays.
+  env.state.r2Full = ['album-files'];
+  await env.service.delete(project.id);
+  assert.equal(env.state.d1.size, 0);
+  assert.equal(env.state.kv.size, 0);
+  assert.ok(env.state.r2.has('album-files'));
+});
+
+test('file storage that is not switched on, or already there, does not make a second one or a riddle', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'Shelf' });
+  const toml = readFileSync(join(env.service.dir(project), 'wrangler.toml'), 'utf8');
+  env.state.claudeWrites = { 'wrangler.toml': `${toml}\n[[r2_buckets]]\nbinding = "FILES"\n` };
+  env.state.fail.r2 = 'Please enable R2 through the Cloudflare Dashboard.';
+  env.service.prompt(project.id, 'Keep files');
+  await env.service.idle();
+  env.state.claudeWrites = {};
+  env.service.deploy(project.id);
+  await env.service.idle();
+  let detail = env.service.detail(project.id);
+  assert.equal(detail.runs.at(-1).status, 'error');
+  assert.match(detail.runs.at(-1).output, /file storage \(Cloudflare R2\) is not switched on for your Cloudflare account yet/);
+  assert.ok(!detail.resources.some((r) => r.type === 'r2'));
+
+  // One of that name already on the account is the owner's: used, not made, and never deleted.
+  env.state.fail.r2 = null;
+  env.state.r2 = new Set(['shelf-files']);
+  env.service.deploy(project.id);
+  await env.service.idle();
+  detail = env.service.detail(project.id);
+  assert.equal(detail.runs.at(-1).status, 'success');
+  assert.ok(!detail.resources.some((r) => r.type === 'r2'));
+  assert.match(readFileSync(join(env.service.dir(project), 'wrangler.toml'), 'utf8'), /bucket_name = "shelf-files"/);
+  const [files] = (await env.service.insights(project.id)).architecture.services;
+  assert.equal(files.state, 'yours');
+  await env.service.delete(project.id);
+  assert.ok(env.state.r2.has('shelf-files'));
+});

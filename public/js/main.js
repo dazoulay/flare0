@@ -6,6 +6,7 @@ import { nav } from './nav.js';
 import './panels.js';
 import { startWorker } from './push.js';
 import { checkConnections, hideConnections } from './reconnect.js';
+import { watchForNewer } from './refresh.js';
 import { session } from './session.js';
 import { refreshSidebar } from './sidebar.js';
 import { inboxView } from './views/inbox.js';
@@ -78,6 +79,7 @@ document.getElementById('skip').addEventListener('click', focusHeading);
 
 nav.setRouter(route);
 onUnauthorized(loginView);
+watchForNewer();
 window.addEventListener('hashchange', route);
 route();
 startWorker();

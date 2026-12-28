@@ -146,6 +146,9 @@ export function createApp({ service, settings, transfer = null, notices = null, 
   async function api(req, res, url, way) {
     const [, , a, b, c, extra] = url.pathname.split('/');
     const method = req.method;
+    // Every answer to someone signed in says which flare0 gave it, so that a page left open
+    // across an update can tell it is behind and load itself again.
+    if (version && authed(req, way)) res.setHeader('X-Flare0-Version', version);
     // What belongs to the Mac itself is offered only through the Mac's own way in.
     const mac = way.local;
     if (extra === undefined) {

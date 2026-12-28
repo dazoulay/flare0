@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { PLACEHOLDER } from './services.js';
 
 const escapeHtml = (text) =>
   text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 // Stands in for the database id until Cloudflare is connected. It is enough for a local preview.
-export const D1_PLACEHOLDER = '00000000-0000-0000-0000-000000000000';
+export const D1_PLACEHOLDER = PLACEHOLDER;
 
 const d1Binding = (d1) => `\n[[d1_databases]]\nbinding = "DB"\ndatabase_name = "${d1.name}"\ndatabase_id = "${d1.id}"\n`;
 

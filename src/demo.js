@@ -4,6 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { createServer } from 'node:http';
 import { dirname, extname, join, normalize } from 'node:path';
 import { spoken } from './claude.js';
+import { PLACEHOLDER } from './services.js';
 import { exec as realExec } from './util.js';
 
 const json = (body, status = 200) =>
@@ -188,6 +189,31 @@ export function createFakes(root, { delayMs = 0, fresh = false, serve = false } 
         if (state.fail.stores) return cfError('Authentication error', 403, 10000);
         return state.d1.has(match[1]) ? ok({ uuid: match[1], name: state.d1.get(match[1]) }) : cfError('Database not found', 404, 7404);
       }
+      // Key-value stores and file storage, made for an app that asks for them.
+      if (path.endsWith('/storage/kv/namespaces') && method === 'POST') {
+        if (state.fail.createKv) return cfError(state.fail.createKv, 403, 10000);
+        const id = randomUUID().replace(/-/g, '');
+        (state.kv ??= new Set()).add(id);
+        (state.kvTitles ??= new Map()).set(id, body.title);
+        return ok({ id, title: body.title });
+      }
+      if ((match = path.match(/\/storage\/kv\/namespaces\/([^/]+)$/)) && method === 'DELETE') {
+        return (state.kv ?? new Set()).delete(match[1]) ? ok(null) : cfError('namespace not found', 404, 10013);
+      }
+      if (path.endsWith('/r2/buckets') && method === 'POST') {
+        if (state.fail.r2) return cfError(state.fail.r2, 403, 10042);
+        if ((state.r2 ??= new Set()).has(body.name)) return cfError('The bucket you tried to create already exists, and you own it.', 409, 10004);
+        state.r2.add(body.name);
+        return ok({ name: body.name });
+      }
+      if ((match = path.match(/\/r2\/buckets\/([^/]+)$/)) && method === 'GET') {
+        if (state.fail.r2) return cfError(state.fail.r2, 403, 10042);
+        return (state.r2 ?? new Set()).has(match[1]) ? ok({ name: match[1] }) : cfError('The specified bucket does not exist.', 404, 10006);
+      }
+      if ((match = path.match(/\/r2\/buckets\/([^/]+)$/)) && method === 'DELETE') {
+        if ((state.r2Full ?? []).includes(match[1])) return cfError('The bucket you tried to delete is not empty.', 409, 10008);
+        return (state.r2 ?? new Set()).delete(match[1]) ? ok(null) : cfError('The specified bucket does not exist.', 404, 10006);
+      }
       if (path.endsWith('/d1/database') && method === 'POST') {
         const uuid = randomUUID();
         state.d1.set(uuid, body.name);
@@ -302,6 +328,13 @@ export function createFakes(root, { delayMs = 0, fresh = false, serve = false } 
       }
       const planning = args.join(' ').includes('grilling session');
       if (state.claudeEdits) appendFileSync(join(options.cwd, planning ? 'GLOSSARY.md' : 'NOTES.md'), `- ${options.input}\n`);
+      // Looking around: asked for a database, the pretend Claude adds one the way the real one
+      // does, so that what flare0 says and does about it can be seen.
+      if (serve && !planning && /\bdatabase\b/i.test(options.input)) {
+        const settings = join(options.cwd, 'wrangler.toml');
+        const toml = existsSync(settings) ? readFileSync(settings, 'utf8') : '';
+        if (toml && !toml.includes('[[d1_databases]]')) appendFileSync(settings, `\n[[d1_databases]]\nbinding = "DB"\ndatabase_name = "${toml.match(/^name = "([^"]+)"/m)?.[1] ?? 'app'}"\ndatabase_id = "${PLACEHOLDER}"\n`);
+      }
       // Tests can have the simulated Claude write particular files.
       for (const [path, text] of Object.entries(state.claudeWrites ?? {})) {
         mkdirSync(dirname(join(options.cwd, path)), { recursive: true });

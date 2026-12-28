@@ -1,4 +1,4 @@
-import { h, svg } from '../dom.js';
+import { glyph, h, svg } from '../dom.js';
 import { ago, count } from '../format.js';
 
 const WIDTH = 340;
@@ -83,10 +83,45 @@ function reviewCard(project, review, actions) {
   );
 }
 
+// What the app uses on the owner's Cloudflare account beyond the Worker that runs it, each in
+// plain words with where it stands: made by flare0, still to be made, or nothing to make.
+function servicesCard(services = []) {
+  const STATE = { made: 'Created', waiting: 'When it goes live', yours: 'Yours', cloudflare: 'By Cloudflare', owner: 'Needs you', none: 'In use' };
+  const TONE = { made: 'ok', waiting: 'work', owner: 'bad' };
+  return h(
+    'section',
+    { class: 'card stack' },
+    h('h2', {}, 'Cloudflare services'),
+    services.length === 0 && h('p', { class: 'muted' }, 'This app uses nothing on Cloudflare beyond the Worker that runs it. When it needs a database, file storage or AI, Claude adds it and flare0 sets it up on your account, and says so in the chat.'),
+    services.length > 0 &&
+      h(
+        'ul',
+        { class: 'services' },
+        services.map((service) =>
+          h(
+            'li',
+            {},
+            glyph('cloud'),
+            h(
+              'div',
+              {},
+              h('div', { class: 'service-name' }, h('b', {}, service.title), h('span', { class: `chip ${TONE[service.state] ?? ''}` }, STATE[service.state] ?? 'In use')),
+              h('p', { class: 'muted' }, [service.product, service.binding && `env.${service.binding}`, service.kind === 'cron' && service.name].filter(Boolean).join(' · ')),
+              h('p', {}, service.does),
+              service.status && h('p', { class: 'muted' }, service.status),
+            ),
+          ),
+        ),
+      ),
+    services.length > 0 && h('p', { class: 'muted' }, 'Claude adds what the app needs, flare0 sets it up on your Cloudflare account, and each one is said in the chat as it happens.'),
+  );
+}
+
 export function architecturePanel(project, { architecture: arch, review }, actions) {
   return [
     reviewCard(project, review, actions),
     h('section', { class: 'card stack' }, diagram(project, arch)),
+    servicesCard(arch.services),
     h(
       'section',
       { class: 'card stack' },

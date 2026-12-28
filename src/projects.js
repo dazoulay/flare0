@@ -7,6 +7,7 @@ import { estimateCost } from './costs.js';
 import * as git from './git.js';
 import { inspectProject } from './inspect.js';
 import { D1_PLACEHOLDER, setupFiles, templateFiles } from './templates.js';
+import { added, cloudName, created, describe, dropped, fill, readServices, serviceKey, services } from './services.js';
 import { Terminals } from './terminal.js';
 import { defaultTranscriptsRoot, readTurns } from './transcript.js';
 import { HttpError, slugify, tail } from './util.js';
@@ -79,7 +80,14 @@ export function ties(toml) {
 }
 
 const NOT_LIVE_HERE = 'This project came from another flare0 and is not live here yet. Open Hosting to see what it needs, and go live from there.';
-const STORE_NAMES = { kv: 'key-value store', d1: 'database' };
+const STORE_NAMES = { kv: 'key-value store', d1: 'database', r2: 'file storage' };
+// Cloudflare's numbers for: file storage is not switched on for this account, and this account
+// already has file storage of this name.
+const R2_OFF = 10042;
+const R2_EXISTS = 10004;
+const R2_NOT_ON = (accountId) =>
+  `This app keeps files, and file storage (Cloudflare R2) is not switched on for your Cloudflare account yet. Switch it on once at https://dash.cloudflare.com/${accountId ?? ''}/r2/overview, where Cloudflare asks for a payment card and has a free allowance, then go live again.`;
+const CREATE_RIGHT = { d1: '“D1: Edit”', kv: '“Workers KV Storage: Edit”', r2: '“Workers R2 Storage: Edit”' };
 export const STORE_ID = /^[0-9a-f]{8}-?(?:[0-9a-f]{4}-?){3}[0-9a-f]{12}$/i;
 
 // Said when a new Cloudflare account has no workers.dev name and flare0 could not choose one.
@@ -470,34 +478,75 @@ export class ProjectService {
     }
   }
 
-  // Claims the Worker name and creates the database the project asked for. False means do not deploy.
+  // Claims the Worker name and creates what the app asks for on Cloudflare and does not have yet:
+  // its databases, key-value stores and file storage. Each is said in the conversation as it is
+  // made. False means do not deploy.
   async #attachCloud(project, conn) {
     const { store, exec } = this;
     const { id, slug } = project;
     try {
-      const resources = store.listResources(id);
       // Deploying to a taken name would overwrite a Worker this project does not own.
-      if (!resources.some((r) => r.type === 'worker') && (await conn.cf.workerExists(slug))) {
+      if (!store.listResources(id).some((r) => r.type === 'worker') && (await conn.cf.workerExists(slug))) {
         throw new Error(`A Worker named "${slug}" already exists in your Cloudflare account. Delete this project and create it under a different name.`);
       }
-      if (project.wants_d1) {
-        let d1 = resources.find((r) => r.type === 'd1');
-        if (!d1) {
-          const created = await conn.cf.createD1(slug);
-          store.addResource(id, 'd1', created.uuid, slug);
-          d1 = { cf_id: created.uuid, name: slug };
+      const file = join(this.dir(project), 'wrangler.toml');
+      const before = await readFile(file, 'utf8');
+      let toml = before;
+      const say = (service, name) => store.finishRun(store.createRun(id, 'cloud').id, 'success', created(service, name));
+      for (let want, turns = 0; turns++ < 40 && (want = services(toml).find((service) => service.pending)); ) {
+        const mine = store.listResources(id);
+        const names = mine.filter((resource) => resource.type === want.kind).map((resource) => resource.name);
+        if (want.kind === 'r2') {
+          // File storage is known by its name, so one that was asked for without a name is given one.
+          toml = fill(toml, want, cloudName(slug, want, names));
+          continue;
         }
-        const file = join(this.dir(project), 'wrangler.toml');
-        const toml = await readFile(file, 'utf8');
-        if (toml.includes(D1_PLACEHOLDER)) {
-          await writeFile(file, toml.replace(D1_PLACEHOLDER, d1.cf_id));
-          await git.commitAll(exec, this.dir(project), 'Attach the D1 database', conn.identity);
+        // One made for this project before and since lost from its settings, by a rewind say, is
+        // used again in place of a second one.
+        const used = services(toml).map((service) => service.id);
+        let have = mine.find((resource) => resource.type === want.kind && !used.includes(resource.cf_id));
+        if (!have) {
+          const name = cloudName(slug, want, names);
+          const made = await this.#create(conn, want.kind, name);
+          store.addResource(id, want.kind, made, name);
+          say(want, name);
+          have = { cf_id: made };
         }
+        toml = fill(toml, want, have.cf_id);
+      }
+      for (const bucket of services(toml).filter((service) => service.kind === 'r2')) {
+        if (store.listResources(id).some((resource) => resource.type === 'r2' && resource.name === bucket.name)) continue;
+        // One that is already on the account is the owner's own, and is left as it is.
+        if ((await conn.cf.hasR2(bucket.name)) === true) continue;
+        const made = await this.#create(conn, 'r2', bucket.name);
+        if (!made) continue;
+        store.addResource(id, 'r2', bucket.name, bucket.name);
+        say(bucket, bucket.name);
+      }
+      if (toml !== before) {
+        await writeFile(file, toml);
+        await git.commitAll(exec, this.dir(project), 'Attach what the app uses on Cloudflare', conn.identity);
       }
       return true;
     } catch (err) {
       store.finishRun(store.createRun(id, 'deploy').id, 'error', err.message);
       return false;
+    }
+  }
+
+  // Makes one thing on the owner's Cloudflare account and returns what it is known by there, or
+  // null for file storage that turned out to be there already.
+  async #create(conn, kind, name) {
+    try {
+      if (kind === 'd1') return (await conn.cf.createD1(name)).uuid;
+      if (kind === 'kv') return (await conn.cf.createKv(name)).id;
+      await conn.cf.createR2(name);
+      return name;
+    } catch (err) {
+      if (kind === 'r2' && err.codes?.includes(R2_EXISTS)) return null;
+      if (kind === 'r2' && (err.codes?.includes(R2_OFF) || /enable R2/i.test(err.message))) throw new Error(R2_NOT_ON(conn.accountId));
+      if (err.status === 401 || err.status === 403) throw new Error(`Cloudflare would not let this sign-in create ${STORE_NAMES[kind] === 'file storage' ? 'file storage' : `a ${STORE_NAMES[kind]}`} for the app (${err.message.replace(/^Cloudflare: /, '')}). Connect Cloudflare with Wrangler in Settings, or give the API token ${CREATE_RIGHT[kind]}, then go live again.`);
+      throw err;
     }
   }
 
@@ -549,12 +598,15 @@ export class ProjectService {
     const dir = this.dir(project);
     const { apiKey } = this.settings.ai();
     const steps = [];
+    // What the app uses on Cloudflare as the turn begins, to say afterwards what the turn changed.
+    let uses = null;
     this.#live.set(run.id, steps);
     const stopper = new AbortController();
     this.#stops.set(id, stopper);
     try {
       const sessionId = store.getProject(id).claude_session_id;
       this.previews?.clearProblem(id);
+      uses = await readServices(dir);
       // After a rewind the files no longer match what Claude remembers of this conversation.
       const rewound = store.listRuns(id).filter((entry) => entry.id !== run.id && ['prompt', 'plan', 'rewind'].includes(entry.kind)).at(-1)?.kind === 'rewind';
       if (rewound && sessionId) text = `${REWOUND_NOTE}\n\n${text}`;
@@ -582,6 +634,8 @@ export class ProjectService {
       this.#talks.delete(id);
       this.#stops.delete(id);
       this.#live.delete(run.id);
+      // Whether the turn ended well or not: what it left in the files is what the app now uses.
+      if (uses) await this.#sayServices(id, uses, await readServices(dir)).catch(() => {});
     }
     let changed = false;
     try {
@@ -595,6 +649,18 @@ export class ProjectService {
     if (changed || !current.repo_full_name || (mode === 'build' && !current.url)) {
       await this.#sync(id, { deploy: mode === 'build' && (changed || !current.url) });
     }
+  }
+
+  // Says in the conversation which Cloudflare services a turn brought into the app or took out
+  // of it, so that nothing is used on the owner's account without their being told.
+  async #sayServices(id, before, after) {
+    const { store } = this;
+    const say = (text) => store.finishRun(store.createRun(id, 'cloud').id, 'success', text);
+    const had = new Set(before.map(serviceKey));
+    const has = new Set(after.map(serviceKey));
+    for (const service of after) if (!had.has(serviceKey(service))) say(added(service));
+    const resources = store.listResources(id);
+    for (const service of before) if (!has.has(serviceKey(service))) say(dropped(service, resources));
   }
 
   #start(project, shown, text, mode) {
@@ -1161,6 +1227,9 @@ export class ProjectService {
     const project = this.#get(id);
     if (project.status !== 'ready') throw new HttpError(409, 'This project did not finish setting up');
     const insights = await inspectProject(this.dir(project), project);
+    // What the app uses on Cloudflare, and where each of those things stands on the account.
+    const resources = this.store.listResources(id);
+    insights.architecture.services = (await readServices(this.dir(project))).map((service) => describe(service, resources, !!project.url));
     // When the architecture was last reviewed, if it has been.
     insights.review = statSync(join(this.dir(project), REVIEW_FILE), { throwIfNoEntry: false })?.mtime.toISOString() ?? null;
     const { cf } = this.settings.connections();
@@ -1204,8 +1273,8 @@ export class ProjectService {
 
   async delete(id) {
     const project = this.#available(id);
-    const order = { worker: 0, d1: 1 };
-    const resources = this.store.listResources(id).sort((a, b) => order[a.type] - order[b.type]);
+    // The Worker first, since what it is bound to cannot go while it is still there.
+    const resources = this.store.listResources(id).sort((a, b) => (a.type === 'worker' ? 0 : 1) - (b.type === 'worker' ? 0 : 1));
     this.#busy.add(id);
     try {
       if (resources.length) {
@@ -1213,9 +1282,12 @@ export class ProjectService {
         for (const resource of resources) {
           try {
             if (resource.type === 'worker') await cf.deleteWorker(resource.cf_id);
+            else if (resource.type === 'kv') await cf.deleteKv(resource.cf_id);
+            // File storage with files still in it stays on Cloudflare: the files are the owner's.
+            else if (resource.type === 'r2') await cf.deleteR2(resource.cf_id).catch(() => {});
             else await cf.deleteD1(resource.cf_id);
           } catch (err) {
-            throw new HttpError(502, `Could not delete the ${resource.type} "${resource.name}": ${err.message}. The project was kept so you can retry.`);
+            throw new HttpError(502, `Could not delete the ${STORE_NAMES[resource.type] ?? resource.type} "${resource.name}": ${err.message}. The project was kept so you can retry.`);
           }
           this.store.removeResource(resource.id);
         }

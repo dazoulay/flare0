@@ -130,6 +130,29 @@ export class Cloudflare {
     return this.#deleteIgnoringMissing(`${this.#account}/d1/database/${encodeURIComponent(id)}`);
   }
 
+  // A key-value store, as { id, title }.
+  createKv(title) {
+    return this.request('POST', `${this.#account}/storage/kv/namespaces`, { title });
+  }
+
+  deleteKv(id) {
+    return this.#deleteIgnoringMissing(`${this.#account}/storage/kv/namespaces/${encodeURIComponent(id)}`);
+  }
+
+  // File storage, known by its name alone. An account has to have R2 switched on first.
+  createR2(name) {
+    return this.request('POST', `${this.#account}/r2/buckets`, { name });
+  }
+
+  // Cloudflare refuses while files are still in it.
+  deleteR2(name) {
+    return this.#deleteIgnoringMissing(`${this.#account}/r2/buckets/${encodeURIComponent(name)}`);
+  }
+
+  hasR2(name) {
+    return this.#has(`${this.#account}/r2/buckets/${encodeURIComponent(name)}`);
+  }
+
   // Whether something an app is bound to is on this account: true, false, or null when Cloudflare
   // would not say (a sign-in that may not look).
   async #has(path) {

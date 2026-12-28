@@ -1,6 +1,6 @@
 import { renderScreen } from '../ansi.js';
 import { api } from '../api.js';
-import { announce, h, openSheet, scrollPage, setTitle, sheet, swap, toast, view } from '../dom.js';
+import { announce, glyph, h, openSheet, scrollPage, setTitle, sheet, swap, toast, view } from '../dom.js';
 import { markdown } from '../markdown.js';
 import { markSeen, recent } from '../home.js';
 import { nav } from '../nav.js';
@@ -21,7 +21,7 @@ import { waysSheet } from './ways.js';
 const CODE_VIEWS = [['vers', 'Versions'], ['code', 'Files'], ['arch', 'Architecture'], ['safe', 'Security']];
 const HOST_VIEWS = [['host', 'Overview'], ['stat', 'Analytics'], ['cost', 'Costs']];
 const lastIn = new Map();
-const RUN_LABEL = { setup: 'Setting up', deploy: 'Deploying', push: 'Push to GitHub', repo: 'Creating the repo', rewind: 'Rewinding' };
+const RUN_LABEL = { setup: 'Setting up', deploy: 'Deploying', push: 'Push to GitHub', repo: 'Creating the repo', rewind: 'Rewinding', cloud: 'Setting up Cloudflare' };
 
 const MAX_FILES = 8;
 const MAX_TOTAL_BYTES = 40_000_000;
@@ -162,6 +162,9 @@ function runElements(run, index, runs, tools, keep) {
   }
   const label = RUN_LABEL[run.kind] ?? run.kind;
   if (running) return keep(`${run.id}:running`, () => [h('div', { class: 'note' }, pulse(label, run.started_at))]);
+  // What the app uses on Cloudflare, and what was made there for it, stands out from the other
+  // notes: it is the owner's account, and they are told of everything that touches it.
+  if (run.kind === 'cloud' && !failed) return keep(`${run.id}:cloud`, () => [h('div', { class: 'note cloud' }, glyph('cloud'), h('span', {}, h('b', {}, 'Cloudflare'), ` ${run.output}`))]);
   return keep(`${run.id}:${run.status}:${(run.output ?? '').length}`, () => [h('div', { class: `note${failed ? ' bad' : ''}` }, failed ? `${label} failed: ${run.output}` : run.output)]);
 }
 

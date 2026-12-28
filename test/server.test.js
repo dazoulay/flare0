@@ -61,7 +61,9 @@ test('full flow over HTTP: create, prompt, delete', async (t) => {
   assert.equal(prompted.data.kind, 'prompt');
   await env.service.idle();
   const after = await call('GET', `/api/projects/${id}`);
-  assert.deepEqual(after.data.runs.map((r) => r.kind), ['setup', 'repo', 'deploy', 'prompt', 'deploy']);
+  // The database made for it on Cloudflare is said in the conversation, like everything made there.
+  assert.deepEqual(after.data.runs.map((r) => r.kind), ['setup', 'cloud', 'repo', 'deploy', 'prompt', 'deploy']);
+  assert.equal(after.data.runs[1].output, 'Created a database on your Cloudflare account, called todo-app.');
 
   const redeploy = await call('POST', `/api/projects/${id}/deploy`);
   assert.equal(redeploy.status, 202);

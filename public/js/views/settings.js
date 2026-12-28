@@ -4,6 +4,7 @@ import { pref } from '../format.js';
 import { couldInstall, homeScreenSheet } from '../homescreen.js';
 import { nav } from '../nav.js';
 import { isOn, obstacle, turnOff, turnOn } from '../push.js';
+import { refresh } from '../refresh.js';
 import { session } from '../session.js';
 import { EFFORTS, MODELS } from '../sheets.js';
 import { loadMachine, macNoticesCard, machineCard } from './machine.js';
@@ -28,7 +29,9 @@ function updateFromAfar(first) {
   async function look() {
     if (!card.isConnected) return;
     const info = await api('GET', '/app').catch(() => null);
-    if (leaving && info?.update && info.update.state !== 'installing') return location.reload();
+    // The flare0 that answers is no longer the one this page came from: the update is in.
+    if (info?.version && info.version !== first.version) return refresh();
+    if (leaving && info?.update && info.update.state !== 'installing') return refresh();
     // No answer: flare0 has closed for the update, or the phone is out of reach for a moment.
     if (!info?.update) return again(3000);
     draw(info);
@@ -309,7 +312,7 @@ export async function settingsView(my, wanted = null) {
   // Settings in tabs, each holding what belongs together. One with nothing to show here (remote
   // access outside the Mac app's own window) is left out.
   const tabs = [
-    ['general', 'General', [appearance, startup, app ? null : homeScreen, updates, away?.update ? updateFromAfar(away) : null, h('p', { class: 'muted center' }, h('button', { class: 'linkish', type: 'button', onclick: termsSheet }, 'Terms of use'))]],
+    ['general', 'General', [appearance, startup, app ? null : homeScreen, updates, away?.update ? updateFromAfar(away) : null, h('p', { class: 'muted center' }, app ? null : h('button', { class: 'linkish', type: 'button', onclick: refresh }, 'Refresh flare0'), app ? null : ' · ', h('button', { class: 'linkish', type: 'button', onclick: termsSheet }, 'Terms of use'))]],
     [
       'accounts',
       'Accounts',
