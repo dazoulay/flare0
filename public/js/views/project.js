@@ -11,6 +11,7 @@ import { architecturePanel } from './architecture.js';
 import { changesSheet, codePanel } from './code.js';
 import { costsPanel } from './costs.js';
 import { hostingPanel } from './hosting.js';
+import { lostCard } from './lost.js';
 import { askedList, questionCard } from './questions.js';
 import { securityPanel } from './security.js';
 import { takeOverCard } from './takeover.js';
@@ -21,7 +22,7 @@ import { waysSheet } from './ways.js';
 const CODE_VIEWS = [['vers', 'Versions'], ['code', 'Files'], ['arch', 'Architecture'], ['safe', 'Security']];
 const HOST_VIEWS = [['host', 'Overview'], ['stat', 'Analytics'], ['cost', 'Costs']];
 const lastIn = new Map();
-const RUN_LABEL = { setup: 'Setting up', deploy: 'Deploying', push: 'Push to GitHub', repo: 'Creating the repo', rewind: 'Rewinding', cloud: 'Setting up Cloudflare' };
+const RUN_LABEL = { setup: 'Setting up', deploy: 'Deploying', push: 'Push to GitHub', repo: 'Creating the repo', rewind: 'Rewinding', cloud: 'Setting up Cloudflare', mend: 'Putting the folder back' };
 
 const MAX_FILES = 8;
 const MAX_TOTAL_BYTES = 40_000_000;
@@ -859,11 +860,14 @@ export async function projectView(id, my) {
     const quizzed = planning && !!asked && asked.status === 'success' && (asked.activity ?? []).some((step) => step.kind === 'ask') && tools.pending(asked);
     const buildOffer = quizzed ? keep('build-offer', () => h('div', { class: 'offer' }, h('span', { class: 'muted' }, 'Ready before the questions are done? Claude takes its recommended answers for the rest.'), h('button', { class: 'small primary', type: 'button', onclick: startBuild }, 'Build it'))) : null;
     const offer = deployLabel() && !project.busy ? keep(`offer:${deployLabel()}:${!!project.url}`, () => h('div', { class: 'offer' }, h('span', { class: 'muted' }, project.url ? 'The live app is behind these changes.' : 'Not on the internet yet.'), h('button', { class: 'small primary', type: 'button', onclick: () => tools.deploy() }, deployLabel()))) : null;
-    swap(thread, project.runs.flatMap((entry, index, runs) => runElements(entry, index, runs, tools, keep)), buildOffer, waiting, offer);
+    // A project whose folder has gone can do nothing until it is put back, so that is all that is offered.
+    const lost = project.folder ? keep(`lost:${JSON.stringify(project.folder)}:${project.busy}`, () => lostCard(project, (how, path) => run('POST', '/folder', { how, path }))) : null;
+    dock.classList.toggle('lost', !!lost);
+    swap(thread, project.runs.flatMap((entry, index, runs) => runElements(entry, index, runs, tools, keep)), lost ? [] : [buildOffer, waiting, offer], lost);
     kept = next;
     if (fresh) sayChanges();
     drawProblem();
-    const drawn = (deployLabel() ?? '') + project.runs.map((entry) => entry.id + entry.status + (entry.activity ?? []).filter((step) => step.kind === 'you').length).join() + (project.queued ?? []).map((entry) => entry.id).join();
+    const drawn = (deployLabel() ?? '') + (project.folder?.lost ?? '') + project.runs.map((entry) => entry.id + entry.status + (entry.activity ?? []).filter((step) => step.kind === 'you').length).join() + (project.queued ?? []).map((entry) => entry.id).join();
     drawDock();
     if (drawn !== shown && tab === 'chat') {
       rest();
@@ -874,7 +878,7 @@ export async function projectView(id, my) {
     shown = drawn;
 
     send.disabled = !ready || (tab === 'live' && !project.liveSession.available);
-    build.hidden = !planning || quizzed;
+    build.hidden = !planning || quizzed || !!lost;
     build.disabled = project.busy;
     input.placeholder = placeholder();
     drawMeter();

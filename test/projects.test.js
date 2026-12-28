@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -1470,4 +1470,140 @@ test('file storage that is not switched on, or already there, does not make a se
   assert.equal(files.state, 'yours');
   await env.service.delete(project.id);
   assert.ok(env.state.r2.has('shelf-files'));
+});
+
+test('a project whose folder has gone runs nothing in an empty one, and is brought back from GitHub', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'shop' });
+  env.state.claudeEdits = true;
+  env.service.prompt(project.id, 'Add a notes page');
+  await env.service.idle();
+  const dir = env.service.dir(project);
+  const saved = remoteLog(env, 'shop').length;
+  rmSync(dir, { recursive: true, force: true });
+
+  // The project says what is wrong and what can be done, and nothing is tried in the meantime.
+  assert.deepEqual(env.service.detail(project.id).folder, { lost: 'gone', github: true, signedIn: true });
+  assert.throws(() => env.service.prompt(project.id, 'Carry on'), { status: 409, message: /folder is missing/ });
+  await assert.rejects(env.service.promptWithFiles(project.id, 'Look', [{ name: 'a.png', data: Buffer.from('png').toString('base64') }]), { status: 409 });
+  await assert.rejects(env.service.versions(project.id), { status: 409 });
+  await assert.rejects(env.service.files(project.id), { status: 409 });
+  assert.throws(() => env.service.deploy(project.id), { status: 409 });
+  assert.equal(existsSync(dir), false);
+  const claudes = env.state.execs.filter((call) => call.cmd === 'claude').length;
+
+  await env.service.mend(project.id, { how: 'github' });
+  await env.service.idle();
+  const back = env.service.detail(project.id);
+  assert.equal(back.folder, null);
+  assert.match(readFileSync(join(dir, 'NOTES.md'), 'utf8'), /Add a notes page/);
+  assert.equal(remoteLog(env, 'shop').length, saved);
+  assert.deepEqual([back.runs.at(-1).kind, back.runs.at(-1).status], ['mend', 'success']);
+  assert.match(back.runs.at(-1).output, /brought it back from GitHub/);
+  assert.equal(back.unsaved, false);
+  assert.equal((await env.service.versions(project.id)).length, saved);
+  assert.equal(env.state.execs.filter((call) => call.cmd === 'claude').length, claudes);
+  await assert.rejects(env.service.mend(project.id, { how: 'github' }), { status: 409 });
+
+  // Claude is told once, so it stops asking the owner to restore things by hand.
+  env.service.prompt(project.id, 'Carry on');
+  await env.service.idle();
+  assert.match(env.state.execs.findLast((call) => call.cmd === 'claude').input, /folder had gone missing/);
+  env.service.prompt(project.id, 'And again');
+  await env.service.idle();
+  assert.doesNotMatch(env.state.execs.findLast((call) => call.cmd === 'claude').input, /folder had gone missing/);
+  assert.equal(env.service.detail(project.id).runs.some((run) => run.status === 'error'), false);
+});
+
+test('a folder that lost its saved versions keeps its files, starts again and takes up the empty repository made for it', async (t) => {
+  const env = await makeEnv(t, { connect: false });
+  const project = await ready(env, { name: 'Road to 180' });
+  const dir = env.service.dir(project);
+  // As it was left when a first save went wrong halfway: the repository made, and nothing in it.
+  await env.fetch('https://api.github.com/user/repos', { method: 'POST', body: JSON.stringify({ name: 'road-to-180', private: true }) });
+  // And its history emptied out, as a sync service or a tidy-up can leave it.
+  rmSync(join(dir, '.git', 'HEAD'));
+  rmSync(join(dir, '.git', 'objects'), { recursive: true, force: true });
+  rmSync(join(dir, 'wrangler.toml'));
+  writeFileSync(join(dir, 'public', 'index.html'), 'mine');
+  await env.settings.saveGithub({ token: 'gh-secret' });
+  env.service.syncPending();
+  await env.service.idle();
+
+  const lost = env.service.detail(project.id);
+  assert.deepEqual(lost.folder, { lost: 'bare', github: false, signedIn: true });
+  assert.equal(lost.runs.some((run) => run.status === 'error'), false);
+  await assert.rejects(env.service.mend(project.id, { how: 'github' }), { status: 400 });
+
+  await env.service.mend(project.id, { how: 'fresh' });
+  await env.service.idle();
+  const back = env.service.detail(project.id);
+  assert.equal(back.folder, null);
+  assert.equal(readFileSync(join(dir, 'public', 'index.html'), 'utf8'), 'mine');
+  assert.match(readFileSync(join(dir, 'wrangler.toml'), 'utf8'), /name = "road-to-180"/);
+  assert.equal(back.repo_full_name, 'demo/road-to-180');
+  assert.deepEqual(remoteLog(env, 'road-to-180'), ['Start again from the starter project|demo|1+demo@users.noreply.github.com']);
+  assert.equal(back.runs.some((run) => run.status === 'error'), false);
+  assert.match(back.runs.find((run) => run.kind === 'mend').output, /started its code again/);
+  // What was left of the old history is set aside, out of the saved code.
+  assert.ok(readdirSync(dir).some((name) => name.startsWith('.flare0-old-history-')));
+  assert.equal((await env.service.files(project.id)).some((file) => file.startsWith('.flare0-old-history-')), false);
+});
+
+test('a repository name that is taken by something else gets a number, and a bring-back that fails leaves no half-made history', async (t) => {
+  const env = await makeEnv(t);
+  const first = await ready(env, { name: 'blog' });
+  await env.service.delete(first.id);
+  // The deleted project's repository is still on GitHub, with its code in it.
+  const second = await ready(env, { name: 'blog' });
+  assert.equal(second.repo_full_name, 'demo/blog-2');
+  assert.equal(second.runs.some((run) => run.status === 'error'), false);
+
+  const dir = env.service.dir(second);
+  rmSync(dir, { recursive: true, force: true });
+  env.state.repos.delete('blog-2');
+  rmSync(join(env.dataDir, 'remotes', 'blog-2.git'), { recursive: true, force: true });
+  await env.service.mend(second.id, { how: 'github' });
+  await env.service.idle();
+  const failed = env.service.detail(second.id);
+  assert.equal(failed.folder.lost, 'gone');
+  assert.equal(existsSync(dir), false);
+  assert.match(failed.runs.at(-1).output, /GitHub did not hand over this project's code/);
+  assert.doesNotMatch(failed.runs.at(-1).output, /fatal|git /);
+
+  await env.service.mend(second.id, { how: 'fresh' });
+  await env.service.idle();
+  const back = env.service.detail(second.id);
+  assert.equal(back.folder, null);
+  // The name is free again on GitHub, so the new start takes it.
+  assert.equal(back.repo_full_name, 'demo/blog-2');
+});
+
+test('a project that was moved is found again where the owner points, with its conversation', async (t) => {
+  const env = await makeEnv(t);
+  const project = await ready(env, { name: 'diary' });
+  const other = await ready(env, { name: 'other' });
+  env.service.prompt(project.id, 'Add a page');
+  await env.service.idle();
+  const was = env.service.dir(project);
+  const now = join(env.dataDir, 'moved', 'my diary');
+  mkdirSync(join(env.dataDir, 'moved'));
+  renameSync(was, now);
+  assert.equal(env.service.detail(project.id).folder.lost, 'gone');
+
+  await assert.rejects(env.service.mend(project.id, { how: 'find', path: 'somewhere' }), { status: 400 });
+  await assert.rejects(env.service.mend(project.id, { how: 'find', path: join(env.dataDir, 'moved') }), { status: 400, message: /does not hold this project/ });
+  await assert.rejects(env.service.mend(project.id, { how: 'find', path: env.service.dir(other) }), { status: 400, message: /another project/ });
+
+  await env.service.mend(project.id, { how: 'find', path: now });
+  await env.service.idle();
+  const back = env.service.detail(project.id);
+  assert.equal(back.folder, null);
+  assert.equal(back.dir, now);
+  env.service.prompt(project.id, 'Carry on');
+  await env.service.idle();
+  const call = env.state.execs.findLast((entry) => entry.cmd === 'claude');
+  assert.equal(call.cwd, now);
+  assert.ok(call.args.includes('--resume'));
+  assert.equal(env.service.detail(project.id).runs.some((run) => run.status === 'error'), false);
 });

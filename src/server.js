@@ -235,7 +235,7 @@ export function createApp({ service, settings, transfer = null, notices = null, 
       if (a === 'folder' && folder && mac) {
         if (method === 'GET' && !b) return folder.status();
         if (method === 'PUT' && !b) return folder.set((await readJson(req)).path);
-        if (method === 'POST' && b === 'choose' && !c) return folder.choose();
+        if (method === 'POST' && b === 'choose' && !c) return folder.choose((await readJson(req).catch(() => ({})))?.for === 'project' ? 'project' : 'projects');
       }
 
       // The Mac app's own version, and a look for a newer one, which the app itself then offers.
@@ -297,7 +297,18 @@ export function createApp({ service, settings, transfer = null, notices = null, 
           res.statusCode = 201;
           return project;
         }
-        if (b && !c && method === 'GET') return service.detail(b);
+        if (b && !c && method === 'GET') {
+          const detail = service.detail(b);
+          // Pointing at where a folder was moved to needs the Mac's own folder chooser, on its screen.
+          if (detail.folder) detail.folder.find = !!(mac && folder?.canChoose);
+          return detail;
+        }
+        if (b && c === 'folder' && method === 'POST') {
+          const { how, path } = await readJson(req);
+          if (how === 'find' && !(mac && folder?.canChoose)) throw new HttpError(400, 'Do this on the Mac itself, where the folder can be pointed at');
+          res.statusCode = 202;
+          return service.mend(b, { how, path });
+        }
         if (b && !c && method === 'PATCH') {
           const body = await readJson(req);
           return 'model' in body ? service.setModel(b, body.model) : 'effort' in body ? service.setEffort(b, body.effort) : service.rename(b, body.name);
@@ -481,7 +492,7 @@ export function createApp({ service, settings, transfer = null, notices = null, 
     } catch (err) {
       const status = err instanceof HttpError ? err.status : err instanceof UpstreamError ? 502 : 500;
       if (status === 500) console.error(err);
-      send(res, status, { error: status === 500 ? 'Internal error' : err.message });
+      send(res, status, { error: status === 500 ? 'Something went wrong inside flare0. Try that again, and restart flare0 if it keeps happening.' : err.message });
     }
   };
   const server = http.createServer(handlerFor(main));

@@ -172,9 +172,11 @@ export class ProjectsFolder {
   }
 
   // Shows the Mac's own folder chooser, on the Mac's screen. Null when it was cancelled.
-  async choose() {
+  async choose(what = 'projects') {
     if (!this.canChoose) throw new HttpError(400, 'Type the path of the folder instead');
-    const script = 'POSIX path of (choose folder with prompt "Where should flare0 keep your projects?" default location (path to desktop folder))';
+    // One of two fixed questions: where new projects go, or where a project that was moved is now.
+    const ask = what === 'project' ? 'Where is this project\'s folder now?' : 'Where should flare0 keep your projects?';
+    const script = `POSIX path of (choose folder with prompt "${ask}" default location (path to desktop folder))`;
     let result;
     try {
       result = await this.exec('osascript', ['-e', script], { timeoutMs: 10 * 60_000 });

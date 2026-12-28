@@ -59,8 +59,10 @@ export async function show(exec, dir, commit) {
   return git(exec, dir, ['show', '--format=', '--no-color', '--patch', commit]);
 }
 
+// Points the working copy at its repository, whether or not it was pointed at one before.
 export async function addRemote(exec, dir, url) {
-  await git(exec, dir, ['remote', 'add', 'origin', url]);
+  const added = await exec('git', ['remote', 'add', 'origin', url], { cwd: dir });
+  if (added.code !== 0) await git(exec, dir, ['remote', 'set-url', 'origin', url]);
 }
 
 // Passed through the environment so the token never lands in .git/config or the process list.
@@ -73,6 +75,23 @@ const signedIn = (token) => ({
 
 export async function push(exec, dir, token) {
   await git(exec, dir, ['push', '-u', 'origin', 'main'], signedIn(token));
+}
+
+// Gives a folder that has just been started the history saved in its repository. Files already
+// in the folder stay exactly as they are, to be saved as a change on top; only the ones that are
+// not there are put back. Throws `empty` when the repository holds nothing.
+export async function adopt(exec, dir, token) {
+  const fetched = await exec('git', ['fetch', '--quiet', 'origin', 'main'], { cwd: dir, env: signedIn(token), timeoutMs: 30 * 60_000 });
+  if (fetched.code !== 0) {
+    const said = (fetched.stderr || fetched.stdout).trim();
+    throw Object.assign(new Error(said || 'git fetch failed'), { empty: /couldn't find remote ref/i.test(said), missing: /not found|does not exist|does not appear to be a git repository/i.test(said) });
+  }
+  await git(exec, dir, ['reset', '--quiet', 'origin/main']);
+  const gone = await git(exec, dir, ['ls-files', '--deleted', '-z']);
+  if (gone) {
+    const back = await exec('git', ['checkout-index', '-z', '--stdin'], { cwd: dir, input: gone });
+    if (back.code !== 0) throw new Error(`git checkout-index failed: ${(back.stderr || back.stdout).trim()}`);
+  }
 }
 
 // Fetches a repository, with all of its history, into a folder that does not exist yet.

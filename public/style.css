@@ -366,6 +366,13 @@ button.pick.way .muted { flex: initial; white-space: normal; font-size: 0.85rem;
 .pulse + .steps { margin-top: 0.6rem; }
 .note .pulse { justify-content: center; }
 /* What touches the owner's Cloudflare account is said with its mark, apart from the quiet notes. */
+.card.lost { margin: 0.5rem 0; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.card.lost h2 { margin: 0; font-size: 1.1rem; }
+.card.lost p { margin: 0; }
+.card.lost .path { padding: 0.5rem 0.75rem; border-radius: 0.75rem; background: var(--field); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; overflow-wrap: anywhere; }
+.card.lost .choices { display: flex; flex-direction: column; gap: 0.5rem; }
+.card.lost .foot { font-size: 0.82rem; }
+.dock.lost { display: none; }
 .note.cloud { display: flex; align-items: flex-start; gap: 0.55rem; padding: 0.55rem 0.85rem; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); border-radius: 1rem; background: color-mix(in srgb, var(--accent) 7%, transparent); color: var(--text); font-size: 0.85rem; text-align: left; }
 .note.cloud .glyph { flex: none; width: 1.15rem; height: 1.15rem; margin-top: 0.05rem; color: var(--accent); }
 .note.cloud b { color: var(--accent); font-weight: 650; }

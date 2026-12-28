@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { rmSync } from 'node:fs';
 import http from 'node:http';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -270,4 +271,28 @@ test('started by the Mac app, flare0 stops when the app goes away', async (t) =>
   // The app holds standard input open for as long as it lives. Letting go of it is the app going away.
   child.stdin.end();
   assert.equal(await exited, 0);
+});
+
+test('a missing folder is said on the project, answered in plain words, and put back by asking', async (t) => {
+  const { env, call } = await serve(t);
+  const { data: made } = await call('POST', '/api/projects', { name: 'Lost one' });
+  await env.service.idle();
+  assert.equal((await call('GET', `/api/projects/${made.id}`)).data.folder, null);
+  assert.equal((await call('POST', `/api/projects/${made.id}/folder`, { how: 'fresh' })).status, 409);
+
+  rmSync(env.service.dir(env.store.getProject(made.id)), { recursive: true, force: true });
+  const lost = (await call('GET', `/api/projects/${made.id}`)).data;
+  assert.equal(lost.folder.lost, 'gone');
+  assert.equal(lost.folder.github, true);
+  const sent = await call('POST', `/api/projects/${made.id}/prompts`, { prompt: 'Look at this', files: [{ name: 'a.png', data: Buffer.from('png').toString('base64') }] });
+  assert.equal(sent.status, 409);
+  assert.match(sent.data.error, /folder is missing/);
+  assert.equal((await call('GET', `/api/projects/${made.id}/versions`)).status, 409);
+  assert.equal((await call('POST', `/api/projects/${made.id}/folder`, { how: 'sideways' })).status, 400);
+
+  assert.equal((await call('POST', `/api/projects/${made.id}/folder`, { how: 'github' })).status, 202);
+  await env.service.idle();
+  const back = (await call('GET', `/api/projects/${made.id}`)).data;
+  assert.equal(back.folder, null);
+  assert.equal(back.runs.at(-1).kind, 'mend');
 });

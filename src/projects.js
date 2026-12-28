@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { dirname, extname, join, resolve, sep } from 'node:path';
+import { cp, mkdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises';
+import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import { BUILD_PROMPT, BUILD_REQUEST, EFFORTS, MODELS, REVIEW_FILE, reviewRequest, runClaude, suggestName } from './claude.js';
 import { estimateCost } from './costs.js';
 import * as git from './git.js';
@@ -9,7 +9,7 @@ import { inspectProject } from './inspect.js';
 import { D1_PLACEHOLDER, setupFiles, templateFiles } from './templates.js';
 import { added, cloudName, created, describe, dropped, fill, readServices, serviceKey, services } from './services.js';
 import { Terminals } from './terminal.js';
-import { defaultTranscriptsRoot, readTurns } from './transcript.js';
+import { defaultTranscriptsRoot, folderName, readTurns } from './transcript.js';
 import { HttpError, slugify, tail } from './util.js';
 import { WAYS, skillCommands, waysOffered } from './ways.js';
 
@@ -20,6 +20,9 @@ const FILLER = new Set('a an and app application are as at be build can could cr
 // One to three lowercase words joined by hyphens.
 const shortName = (text) => slugify(text).split('-').filter(Boolean).slice(0, 3).join('-');
 
+// Said to Claude once after the folder was put back, so it stops telling the owner to restore it.
+const MENDED_NOTE = '(A note from flare0: this project\'s folder had gone missing on this computer, and flare0 has just put it back with its saved versions. Nothing needs restoring by hand any more, so do not ask the owner to. The files may differ from what you remember: read them again before changing anything.)';
+const FOLDER_LOST = 'This project\'s folder is missing on this computer. Open its chat and choose how to bring it back.';
 const REWOUND_NOTE = '(The code was just rewound to an earlier point in this conversation, so files may differ from what you remember. Read them again before changing anything.)';
 export const ATTACHMENTS = '.flare0-attachments';
 const MAX_FILES = 8;
@@ -151,6 +154,25 @@ export class ProjectService {
     return project.dir ?? join(this.dataDir, 'projects', project.slug);
   }
 
+  // What has become of a project's folder: null while it is there with its saved versions, 'gone'
+  // when the folder is not where it was, 'bare' when it is there without them. Nothing can be
+  // saved, shown or built in either state, so nothing is tried until the owner has it put back.
+  #lost(project) {
+    if (project?.status !== 'ready') return null;
+    const dir = this.dir(project);
+    if (!existsSync(dir)) return 'gone';
+    // What git itself asks of a history before it will use it. One that a tidy-up or a sync
+    // service emptied fails this just as one that is not there does.
+    return ['HEAD', 'objects', 'refs'].every((part) => existsSync(join(dir, '.git', part))) ? null : 'bare';
+  }
+
+  // The project, once it is certain its files can be read.
+  #here(project) {
+    if (project.status !== 'ready') throw new HttpError(409, 'This project did not finish setting up');
+    if (this.#lost(project)) throw new HttpError(409, FOLDER_LOST);
+    return project;
+  }
+
   async idle() {
     while (this.#tasks.size) await Promise.allSettled([...this.#tasks]);
   }
@@ -210,7 +232,7 @@ export class ProjectService {
   // Every piece of background work may have committed, so each one ends by recording where the code is.
   async #noteHead(id) {
     const project = this.store.getProject(id);
-    if (project?.status !== 'ready') return;
+    if (project?.status !== 'ready' || this.#lost(project)) return;
     const head = await git.head(this.exec, this.dir(project));
     this.store.updateProject(id, { head_commit: head });
     // Counted before the work is reported finished, so the screen has the new number at once.
@@ -231,7 +253,7 @@ export class ProjectService {
   }
 
   #keepPreview(project) {
-    if (project.status !== 'ready' || this.#previewsOff.has(project.id) || !this.previews || this.previews.status(project.id)) return;
+    if (project.status !== 'ready' || this.#lost(project) || this.#previewsOff.has(project.id) || !this.previews || this.previews.status(project.id)) return;
     this.previews.start(project.id, this.dir(project)).catch((err) => this.log(err));
   }
 
@@ -285,8 +307,12 @@ export class ProjectService {
     const project = this.#get(id);
     // Every project has a local preview by default, so opening one brings its preview back after a restart.
     this.#keepPreview(project);
+    const lost = this.#lost(project);
     return {
       ...this.#view(project),
+      // Set while the folder is missing or has lost its saved versions, with what can be done:
+      // `github` is whether a copy was saved there, `signedIn` whether it can be fetched now.
+      folder: lost ? { lost, github: !!(project.clone_url && project.pushed_commit), signedIn: !!github } : null,
       effort: project.effort ?? this.settings.defaults().effort,
       // The model that last answered in this conversation, and how full its memory is.
       context: this.store.context(id),
@@ -450,6 +476,7 @@ export class ProjectService {
   // Brings GitHub and Cloudflare up to date with the working copy, as far as each is connected.
   async #sync(id, { deploy = false, asked = false } = {}) {
     const conn = this.settings.connections();
+    if (this.#lost(this.store.getProject(id))) return;
     // A project is built and previewed on this machine, and goes on the internet only when its
     // owner asks for that: a change never deploys itself.
     if (this.store.getProject(id).dev && !asked) deploy = false;
@@ -466,7 +493,7 @@ export class ProjectService {
     const dir = this.dir(project);
     try {
       if (!project.repo_full_name) {
-        const repo = await conn.github.createRepo(this.repoPrefix + project.slug, `${project.name} — built with flare0`);
+        const repo = await this.#repo(conn, project);
         await git.addRemote(exec, dir, repo.clone_url);
         store.updateProject(project.id, { repo_full_name: repo.full_name, repo_url: repo.html_url, clone_url: repo.clone_url });
         store.finishRun(store.createRun(project.id, 'repo').id, 'success', `Created private repo ${repo.full_name}.`);
@@ -476,6 +503,26 @@ export class ProjectService {
     } catch (err) {
       store.finishRun(store.createRun(project.id, 'push').id, 'error', err.message);
     }
+  }
+
+  // A private repository for the project. Its name may be taken on the account already. One that
+  // is private and still empty is what flare0 made for this project a moment before something
+  // went wrong, and is used. Anything else is left alone, and the name gets -2, -3 and so on.
+  async #repo(conn, project) {
+    const base = this.repoPrefix + project.slug;
+    let login = null;
+    for (let n = 1; n <= 9; n++) {
+      const name = n === 1 ? base : `${base}-${n}`;
+      try {
+        return await conn.github.createRepo(name, `${project.name} — built with flare0`);
+      } catch (err) {
+        if (!/already exists/i.test(err.message)) throw err;
+        login ??= (await conn.github.getUser()).login;
+        const there = await conn.github.repo(`${login}/${name}`);
+        if (there?.private && (await conn.github.empty(there.full_name))) return there;
+      }
+    }
+    throw new Error(`Your GitHub account already has repositories named ${base}, ${base}-2 and so on. Rename or delete one of them there, then send another message.`);
   }
 
   // Claims the Worker name and creates what the app asks for on Cloudflare and does not have yet:
@@ -587,8 +634,7 @@ export class ProjectService {
 
   #ready(id) {
     const project = this.#available(id);
-    if (project.status !== 'ready') throw new HttpError(409, 'This project did not finish setting up');
-    return project;
+    return this.#here(project);
   }
 
   // One turn with Claude, then save and (when building) deploy whatever it changed.
@@ -598,6 +644,8 @@ export class ProjectService {
     const dir = this.dir(project);
     const { apiKey } = this.settings.ai();
     const steps = [];
+    // Claude is never started in a folder that is not the project: it would only build on nothing.
+    if (this.#lost(store.getProject(id))) return void store.finishRun(run.id, 'error', FOLDER_LOST);
     // What the app uses on Cloudflare as the turn begins, to say afterwards what the turn changed.
     let uses = null;
     this.#live.set(run.id, steps);
@@ -608,8 +656,9 @@ export class ProjectService {
       this.previews?.clearProblem(id);
       uses = await readServices(dir);
       // After a rewind the files no longer match what Claude remembers of this conversation.
-      const rewound = store.listRuns(id).filter((entry) => entry.id !== run.id && ['prompt', 'plan', 'rewind'].includes(entry.kind)).at(-1)?.kind === 'rewind';
-      if (rewound && sessionId) text = `${REWOUND_NOTE}\n\n${text}`;
+      // And after the folder was put back, Claude may still believe it is missing.
+      const before = store.listRuns(id).filter((entry) => entry.id !== run.id && (['prompt', 'plan', 'rewind'].includes(entry.kind) || (entry.kind === 'mend' && entry.status === 'success'))).at(-1)?.kind;
+      if (sessionId && (before === 'rewind' || before === 'mend')) text = `${before === 'mend' ? MENDED_NOTE : REWOUND_NOTE}\n\n${text}`;
       const reply = await runClaude({ exec, cwd: dir, prompt: text, sessionId, apiKey, mode, model: project.model, effort: project.effort ?? this.settings.defaults().effort, skills: this.skills, onUsage: (usage) => this.#noteUsage(id, usage), signal: stopper.signal, onStep: (step) => steps.push(step), talk: (say) => this.#talks.set(id, { say, steps }), onStart: (start) => Array.isArray(start.slash_commands) && store.setSetting(COMMANDS, JSON.stringify(start.slash_commands.filter((name) => typeof name === 'string' && !name.startsWith('_')).slice(0, 300))) });
       store.updateProject(id, { claude_session_id: reply.sessionId });
       this.health?.heard(null);
@@ -676,8 +725,7 @@ export class ProjectService {
     if (!text) throw new HttpError(400, 'Describe what you want to build or change');
     if (text.length > MAX_PROMPT) throw new HttpError(400, 'That prompt is too long (20,000 characters at most)');
     const waits = this.#busy.has(id);
-    const project = waits ? this.#get(id) : this.#ready(id);
-    if (project.status !== 'ready') throw new HttpError(409, 'This project did not finish setting up');
+    const project = this.#here(waits ? this.#get(id) : this.#ready(id));
     if ((this.#queue.get(id)?.length ?? 0) >= MAX_QUEUED) throw new HttpError(409, `${MAX_QUEUED} messages are already waiting. Let some of them run first.`);
     return { text, project };
   }
@@ -790,8 +838,7 @@ export class ProjectService {
   // Every saved version of the code, newest first, with where each one stands: the one in use,
   // saved to GitHub, and the one that is live.
   async versions(id) {
-    const project = this.#get(id);
-    if (project.status !== 'ready') throw new HttpError(409, 'This project did not finish setting up');
+    const project = this.#here(this.#get(id));
     const saved = await git.log(this.exec, this.dir(project));
     const total = saved.length ? await git.count(this.exec, this.dir(project)) : 0;
     const pushedAt = saved.findIndex((version) => version.id === project.pushed_commit);
@@ -815,6 +862,7 @@ export class ProjectService {
     this.#background(id, async () => {
       const dir = this.dir(project);
       try {
+        if (!(await git.has(this.exec, dir, commit))) throw new Error('That point is from before this project\'s code was started again, so it cannot be returned to.');
         await git.restoreTo(this.exec, dir, commit);
         const changed = await git.commitAll(this.exec, dir, `Go back to how it was ${where}`.slice(0, 100), this.settings.connections().identity);
         this.store.setRunCommit(run.id, await git.head(this.exec, dir));
@@ -829,8 +877,7 @@ export class ProjectService {
 
   // The project's files, for reading. Only what git tracks is listed, so nothing ignored is exposed.
   async files(id) {
-    const project = this.#get(id);
-    if (project.status !== 'ready') throw new HttpError(409, 'This project did not finish setting up');
+    const project = this.#here(this.#get(id));
     return git.files(this.exec, this.dir(project));
   }
 
@@ -858,6 +905,8 @@ export class ProjectService {
     const project = this.#get(id);
     const run = this.store.getRun(runId);
     if (run?.project_id !== id || !run.commit_id) throw new HttpError(404, 'No recorded changes for that turn');
+    this.#here(project);
+    if (!(await git.has(this.exec, this.dir(project), run.commit_id))) throw new HttpError(404, 'That turn is from before this project\'s code was started again, so its changes are no longer kept');
     const diff = await git.show(this.exec, this.dir(project), run.commit_id);
     return { diff: diff.length > MAX_DIFF ? `${diff.slice(0, MAX_DIFF)}\n… (cut short)` : diff };
   }
@@ -928,6 +977,89 @@ export class ProjectService {
     const exclude = join(dir, '.git', 'info', 'exclude');
     const excluded = await readFile(exclude, 'utf8').catch(() => '');
     if (!excluded.split('\n').includes(folder)) await writeFile(exclude, `${excluded.replace(/\n*$/, '\n')}${folder}\n`);
+  }
+
+  // Puts back a project's folder that has gone from this computer, or lost its saved versions.
+  // 'github' brings back what was saved there. 'fresh' starts the code again from the starter
+  // project, keeping the conversation. 'find' takes the folder the owner points at, for one they
+  // moved or renamed. Whichever it is, files found in the folder are never overwritten or removed.
+  async mend(id, { how, path } = {}) {
+    const project = this.#available(id);
+    if (project.status !== 'ready') throw new HttpError(409, 'This project did not finish setting up');
+    const lost = this.#lost(project);
+    if (!lost) throw new HttpError(409, 'This project\'s folder is in place');
+    if (how === 'find') return this.#moveTo(project, path);
+    if (how !== 'github' && how !== 'fresh') throw new HttpError(400, 'Choose how to bring the folder back');
+    const conn = this.settings.connections();
+    const saved = !!(project.clone_url && project.pushed_commit);
+    if (how === 'github' && !saved) throw new HttpError(400, 'Nothing of this project was saved to GitHub');
+    if (how === 'github' && !conn.github) throw new HttpError(400, 'Connect GitHub in Settings first, then bring the folder back');
+    const { store, exec } = this;
+    const run = store.createRun(id, 'mend');
+    store.touchProject(id);
+    this.#background(id, async () => {
+      const dir = this.dir(project);
+      try {
+        await mkdir(dir, { recursive: true });
+        // What is left of a damaged history is set aside in the folder, not deleted and not built on.
+        const aside = existsSync(join(dir, '.git')) ? `.flare0-old-history-${Date.now()}` : null;
+        if (aside) await rename(join(dir, '.git'), join(dir, aside));
+        await git.init(exec, dir);
+        if (aside) await this.#exclude(dir, `${aside}/`);
+        if (how === 'github') {
+          await git.addRemote(exec, dir, project.clone_url);
+          await git.adopt(exec, dir, await conn.githubToken());
+          store.updateProject(id, { pushed_commit: await git.head(exec, dir) });
+        } else {
+          for (const [file, content] of Object.entries({ ...templateFiles({ name: project.name, slug: project.slug, d1: project.wants_d1 ? { id: D1_PLACEHOLDER, name: project.slug } : null }), ...setupFiles({ name: project.name, skills: this.skills }) })) {
+            if (existsSync(join(dir, file))) continue;
+            await mkdir(dirname(join(dir, file)), { recursive: true });
+            await writeFile(join(dir, file), content);
+          }
+          // What was saved to GitHub before stays there untouched: the new start gets a repository
+          // of its own. One that was made and never saved to is simply used.
+          if (saved) store.updateProject(id, { repo_full_name: null, repo_url: null, clone_url: null, pushed_commit: null });
+          else if (project.clone_url) await git.addRemote(exec, dir, project.clone_url);
+        }
+        if (existsSync(join(dir, ATTACHMENTS))) await this.#exclude(dir, `${ATTACHMENTS}/`);
+        const kept = await git.commitAll(exec, dir, how === 'github' ? 'Keep the files found in the folder' : 'Start again from the starter project', this.settings.connections().identity);
+        store.setRunCommit(run.id, await git.head(exec, dir));
+        const what = lost === 'gone' ? 'This project\'s folder was missing on this computer.' : 'This project\'s folder had lost its saved versions.';
+        store.finishRun(run.id, 'success', how === 'github' ? `${what} flare0 brought it back from GitHub, as it was last saved there.${kept ? ' The files it found in the folder were kept, as a new version on top.' : ''}` : `${what} flare0 started its code again from the starter project${lost === 'bare' ? ', leaving the files it found as they were' : ''}. The conversation is kept.`);
+      } catch (err) {
+        // A history started here and not finished would pass for a whole one, so it is taken away again.
+        await rm(join(dir, '.git'), { recursive: true, force: true }).catch(() => {});
+        if (lost === 'gone') await rmdir(dir).catch(() => {});
+        const why = err.empty ? 'The copy on GitHub turned out to be empty. Start again from the starter project instead.' : err.missing ? 'GitHub did not hand over this project\'s code. It is no longer there, or this GitHub sign-in cannot see it. Sign in to GitHub again in Settings and try once more, or start again from the starter project.' : /could not resolve host|unable to access|timed out/i.test(err.message) ? 'GitHub could not be reached. Check the internet connection and try again.' : /authentication|403|401|denied/i.test(err.message) ? 'GitHub did not let flare0 in. Sign in to GitHub again in Settings, then try again.' : err.message;
+        return void store.finishRun(run.id, 'error', why);
+      }
+      this.#keepPreview(store.getProject(id));
+      await this.#sync(id);
+    });
+    return run;
+  }
+
+  // The folder a project was moved to. It has to be this project: the version the code was last
+  // on must be among the ones saved in it.
+  async #moveTo(project, path) {
+    const { store, exec } = this;
+    const { id } = project;
+    path = String(path ?? '').trim();
+    if (!path || !isAbsolute(path)) throw new HttpError(400, 'Pick the folder this project is in now');
+    path = resolve(path);
+    const was = this.dir(project);
+    if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) throw new HttpError(400, 'That is not a folder. Pick the folder this project is in now.');
+    if (store.listProjects().some((other) => other.id !== id && resolve(this.dir(other)) === path)) throw new HttpError(400, 'That folder belongs to another project');
+    const known = project.head_commit ?? store.listRuns(id).findLast((entry) => entry.commit_id)?.commit_id;
+    const same = existsSync(join(path, '.git')) && (known ? await git.has(exec, path, known) : existsSync(join(path, 'wrangler.toml')));
+    if (!same) throw new HttpError(400, `That folder does not hold this project's saved versions. Pick the one that used to be called ${basename(was)}.`);
+    // Claude files its conversations by folder, so they go along to where the folder is now.
+    await cp(join(this.transcriptsRoot, folderName(was)), join(this.transcriptsRoot, folderName(path)), { recursive: true, force: false }).catch(() => {});
+    store.updateProject(id, { dir: path });
+    store.finishRun(store.createRun(id, 'mend').id, 'success', `This project's folder was not where flare0 left it. It now uses the folder you pointed to: ${path}`);
+    this.#background(id, () => this.#sync(id));
+    this.#keepPreview(store.getProject(id));
+    return store.listRuns(id).at(-1);
   }
 
   // Dev mode on: stop deploying (whatever is already live stays live). Off: go live now.
@@ -1210,7 +1342,7 @@ export class ProjectService {
 
   startPreview(id) {
     const project = this.#get(id);
-    if (project.status !== 'ready') throw new HttpError(409, 'This project did not finish setting up');
+    this.#here(project);
     if (!this.previews) throw new HttpError(400, 'Previews are not available');
     this.#previewsOff.delete(id);
     return this.previews.start(id, this.dir(project));
@@ -1224,8 +1356,7 @@ export class ProjectService {
 
   // What the Architecture, Security and Costs tabs show: read from the code and from Cloudflare.
   async insights(id) {
-    const project = this.#get(id);
-    if (project.status !== 'ready') throw new HttpError(409, 'This project did not finish setting up');
+    const project = this.#here(this.#get(id));
     const insights = await inspectProject(this.dir(project), project);
     // What the app uses on Cloudflare, and where each of those things stands on the account.
     const resources = this.store.listResources(id);

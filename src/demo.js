@@ -132,6 +132,18 @@ export function createFakes(root, { delayMs = 0, fresh = false, serve = false } 
         state.repos.set(body.name, { path, private: body.private });
         return json({ full_name: `demo/${body.name}`, html_url: `https://github.com/demo/${body.name}`, clone_url: path }, 201);
       }
+      let found;
+      if ((found = target.pathname.match(/^\/repos\/demo\/([^/]+)(\/commits)?$/)) && method === 'GET') {
+        const repo = state.repos.get(found[1]);
+        if (!repo) return json({ message: 'Not Found' }, 404);
+        if (!found[2]) return json({ full_name: `demo/${found[1]}`, html_url: `https://github.com/demo/${found[1]}`, clone_url: repo.path, private: repo.private });
+        try {
+          execFileSync('git', ['--git-dir', repo.path, 'rev-parse', '--verify', '--quiet', 'main'], { stdio: 'ignore' });
+          return json([{ sha: 'pretend' }]);
+        } catch {
+          return json({ message: 'Git Repository is empty.' }, 409);
+        }
+      }
     }
 
     if (target.host === 'api.cloudflare.com') {

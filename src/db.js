@@ -131,7 +131,7 @@ function migrate(db) {
 }
 
 const PROJECT_COLUMNS = new Set([
-  'name', 'model', 'effort', 'status', 'error', 'repo_full_name', 'repo_url', 'clone_url', 'url', 'claude_session_id', 'last_worked_at', 'phase', 'dev', 'head_commit', 'pushed_commit', 'deployed_commit', 'domain', 'conversation_id', 'imported',
+  'name', 'model', 'effort', 'status', 'error', 'repo_full_name', 'repo_url', 'clone_url', 'url', 'claude_session_id', 'last_worked_at', 'phase', 'dev', 'head_commit', 'pushed_commit', 'deployed_commit', 'domain', 'conversation_id', 'imported', 'dir',
 ]);
 
 const now = () => new Date().toISOString();
