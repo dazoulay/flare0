@@ -1,11 +1,12 @@
-# Releases the Mac app when a version tag such as v1.0.0 is pushed: tests, builds, signs, has
-# Apple notarize it, and publishes the download and the update list as a GitHub release, which is
-# where flare0.app/download and the app's own updater find them. What each secret holds, and how
-# to make it, is in macos/README.md.
+# Releases the Mac app from a version tag such as v1.0.0: tests, builds, signs, has Apple notarize
+# it, and publishes the download and the update list as a GitHub release, which is where
+# flare0.app/download and the app's own updater find them. Releases are normally made on a Mac
+# with macos/publish.sh; this does the same on GitHub's machines when started by hand, on the tag:
+#   gh workflow run release.yml --ref v1.0.0
+# What each secret holds, and how to make it, is in macos/README.md.
 name: Release
 on:
-  push:
-    tags: ['v*']
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:

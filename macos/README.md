@@ -30,6 +30,7 @@ FLARE0_SHELL=1 npm run demo
 | `build.sh` | Fetches the tools, builds the shell, and assembles `flare0.app` |
 | `smoke.sh` | Opens the built app and checks it from outside |
 | `release.sh` | Signs, notarizes, and makes the download and the update list |
+| `publish.sh` | Makes a release on this Mac from start to finish, and publishes it |
 | `flare0.entitlements` | What Node and workerd are allowed under the hardened runtime |
 | `update-key.txt` | The public half of the key updates are signed with |
 | `wrangler/` | The pinned Wrangler that ships in the app |
@@ -38,13 +39,22 @@ The shell starts the server with `FLARE0_SHELL=1`, which turns on the welcome an
 
 ## Releasing
 
-A release is made by GitHub Actions when a version tag is pushed (`.github/workflows/release.yml`):
+A release is made on a Mac, from a version tag that has been pushed:
 
 ```sh
 git tag v1.0.0 && git push origin v1.0.0
+macos/publish.sh 1.0.0
 ```
 
-It runs the tests, then `release.sh`, then publishes `flare0-1.0.0.dmg` and `appcast.xml` as a GitHub release. [flare0.app](https://flare0.app) (the Worker in [`site/`](../site)) sends `/download` to the newest release's `.dmg` and serves its `appcast.xml`, which is where installed copies look for updates.
+It runs the tests, then `release.sh`, checks that the download opens without a warning, and publishes `flare0-1.0.0.dmg` and `appcast.xml` as a GitHub release. That takes about five minutes. [flare0.app](https://flare0.app) (the Worker in [`site/`](../site)) sends `/download` to the newest release's `.dmg` and serves its `appcast.xml`, which is where installed copies look for updates.
+
+What signs the release is read from a folder outside the repository, `~/.flare0-signing` unless `FLARE0_SIGNING` names another. The top of `publish.sh` lists what it holds. `macos/publish.sh 1.0.0 --check` says whether this Mac has what a release needs, and makes nothing. The certificate is put in a keychain made for the run and deleted after it.
+
+The same release can be made on GitHub's machines instead (`.github/workflows/release.yml`), started by hand on the tag. It also opens the app it built and checks it came up, which `publish.sh` leaves out, since on a Mac where flare0 is in use that would open a second copy:
+
+```sh
+gh workflow run release.yml --ref v1.0.0
+```
 
 The workflow needs these repository secrets:
 
